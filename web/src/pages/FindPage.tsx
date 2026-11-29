@@ -272,15 +272,15 @@ export default function FindPage() {
                           )}
                         </td>
                         <td>
-                          <div>Expected ~{fmtMinutesOfDay(candidate.p50)}</div>
-                          <div className="small muted">
-                            {fmtMinutesOfDay(candidate.p10)}–{fmtMinutesOfDay(candidate.p90)}
-                          </div>
                           {candidate.safeBy && (
                             <div className="small">
                               <span className="pill">Likely departed by {fmtMinutesOfDay(candidate.safeBy)}</span>
                             </div>
                           )}
+                          <div className="small muted">Expected ~{fmtMinutesOfDay(candidate.p50)}</div>
+                          <div className="small muted">
+                            {fmtMinutesOfDay(candidate.p10)}–{fmtMinutesOfDay(candidate.p90)}
+                          </div>
                         </td>
                         <td className="num">{fmtPercent(candidate.score)}</td>
                         <td className="num">{candidate.n}</td>

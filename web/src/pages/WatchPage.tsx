@@ -18,6 +18,7 @@ interface RowState {
   p10?: string;
   p50?: string;
   p90?: string;
+  safeBy?: string;
   tailStatus?: string;
   adjusted?: boolean;
   feedStale?: boolean;
@@ -133,7 +134,7 @@ export default function WatchPage() {
                 n: candidate.n,
                 p10: candidate.p10,
                 p50: candidate.p50,
-                p90: candidate.p90,
+                safeBy: candidate.safeBy,
                 tailStatus: candidate.tail.status,
                 adjusted: candidate.tail.adjusted,
                 feedStale: data.feedStale,
@@ -311,12 +312,15 @@ export default function WatchPage() {
                       <td>
                         {row.status === 'ok' ? (
                           <>
-                            <div>
+                            {row.safeBy && (
+                              <div className="small">
+                                <span className="pill">Likely departed by {fmtMinutesOfDay(row.safeBy)}</span>
+                              </div>
+                            )}
+                            <div className="small muted">Expected ~{fmtMinutesOfDay(row.p50)}</div>
+                            <div className="small muted">
                               {fmtMinutesOfDay(row.p10)}–{fmtMinutesOfDay(row.p90)}
                             </div>
-                            {row.p50 !== undefined && (
-                              <div className="muted small">median {fmtMinutesOfDay(row.p50)}</div>
-                            )}
                             {row.feedStale && (
                               <div className="muted small">Live feed stale — tail status unavailable; window uses 28-day history.</div>
                             )}

@@ -37,11 +37,15 @@ export const SAFE_BY_DELTA_MIN: readonly [number, number, number] = [3, 13, 58];
 const LATEST_RESIDUAL_SLOPE = 0.25;
 const LATEST_RESIDUAL_CAP_MIN = 45;
 /** Half-width floor and caps (minutes) for the [p10, p90] likely-takeoff window. */
-const MIN_HALF_WINDOW_MIN = 12;
+const MIN_HALF_LOW_MIN = 24;
+const MIN_HALF_HIGH_MIN = 36;
 const MAX_HALF_LOW_MIN = 52;
 const MAX_HALF_HIGH_MIN = 62;
 /** MAD multipliers calibrated to ~80% interval coverage on observed departures. */
 const HALF_LOW_MAD_MULT = 2.4;
+/** KAN has a measured extreme-delay tail; keep a wide epistemic band. */
+const KAN_MIN_HALF_LOW_MIN = 90;
+const KAN_MIN_HALF_HIGH_MIN = 120;
 const HALF_HIGH_MAD_MULT = 3.0;
 /** Typical domestic cruise ground speed (knots) when estimating outstation transit. */
 const CRUISE_SPEED_KT = 340;
@@ -534,23 +538,23 @@ export function estimateTightForecast(
   const halfLow =
     coreSpread === 0
       ? readyFloorMin === null
-        ? MIN_HALF_WINDOW_MIN
+        ? MIN_HALF_LOW_MIN
         : 30
       : Math.max(
-          MIN_HALF_WINDOW_MIN,
+          MIN_HALF_LOW_MIN,
           Math.min(MAX_HALF_LOW_MIN, Math.round(HALF_LOW_MAD_MULT * mad)),
         );
   const halfHigh =
     coreSpread === 0
       ? readyFloorMin === null
-        ? MIN_HALF_WINDOW_MIN
+        ? MIN_HALF_HIGH_MIN
         : 30
       : Math.max(
-          MIN_HALF_WINDOW_MIN,
+          MIN_HALF_HIGH_MIN,
           Math.min(MAX_HALF_HIGH_MIN, Math.round(HALF_HIGH_MAD_MULT * mad)),
         );
 
-  // Identical history is not zero uncertainty. Keep the minimum 12 min band.
+  // Identical history is not zero uncertainty. Keep asymmetric minimum bands.
   // A readiness floor comes from incomplete tail/event data and can itself be
   // wrong after a missed departure, so a collapsed floor-derived sample gets a
   // ±30 min epistemic band; p10 may precede the inferred floor rather than
@@ -951,15 +955,22 @@ export function forecast(db: Db, input: ForecastInput): ForecastResult {
       input.atMin,
       group,
     );
+    const kanDisruption = input.origin === 'KAN' || input.dest === 'KAN';
+    const baseP10 = kanDisruption
+      ? Math.min(stats.p10, Math.max(0, stats.p50 - KAN_MIN_HALF_LOW_MIN))
+      : stats.p10;
+    const baseP90 = kanDisruption
+      ? Math.max(stats.p90, Math.min(1439, stats.p50 + KAN_MIN_HALF_HIGH_MIN))
+      : stats.p90;
     const preShiftSafeBy = Math.max(
       0,
-      Math.min(1439, stats.p10 - safeByDeltaFor(stats.p50)),
+      Math.min(1439, baseP10 - safeByDeltaFor(stats.p50)),
     );
     const finalTail = landed?.tail ?? adjusted.tail;
 
-    let p10 = stats.p10;
+    let p10 = baseP10;
     let p50 = stats.p50;
-    let p90 = stats.p90;
+    let p90 = baseP90;
     let safeBy = preShiftSafeBy;
     // Observed-only prior: when no tail link explains today, the latest
     // departure can show how late this flight is running. Do not wrap an

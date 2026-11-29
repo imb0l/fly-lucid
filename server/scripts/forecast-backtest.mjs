@@ -102,9 +102,15 @@ function predictLeg(t, pool, dayStart) {
     const disagree = Math.abs(histP50 - delayPred);
     const halfLo = (m.p50 - m.p10) + 0.25 * disagree;
     const halfHi = (m.p90 - m.p50) + 0.40 * disagree;
-    return { p50: center, p10: center - halfLo, p90: center + halfHi, method: 'blend', histN: used.length, schedMin, histP50, delayPred };
+    const kan = t.o === 'KAN' || t.d === 'KAN';
+    const p10 = kan ? Math.min(center - halfLo, center - 90) : center - halfLo;
+    const p90 = kan ? Math.max(center + halfHi, center + 120) : center + halfHi;
+    return { p50: center, p10, p90, method: 'blend', histN: used.length, schedMin, histP50, delayPred };
   }
-  return { p50: delayPred, p10: delayPred - spread.lo * SPAN_MULT, p90: delayPred + spread.hi * SPAN_MULT, method: 'delay-prior', histN: used.length, schedMin, delayPred };
+  const kan = t.o === 'KAN' || t.d === 'KAN';
+  const p10 = kan ? Math.min(delayPred - spread.lo * SPAN_MULT, delayPred - 90) : delayPred - spread.lo * SPAN_MULT;
+  const p90 = kan ? Math.max(delayPred + spread.hi * SPAN_MULT, delayPred + 120) : delayPred + spread.hi * SPAN_MULT;
+  return { p50: delayPred, p10, p90, method: 'delay-prior', histN: used.length, schedMin, delayPred };
 }
 const hhmm = (m) => { const x = ((Math.round(m) % 1440) + 1440) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
 

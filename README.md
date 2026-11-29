@@ -38,7 +38,7 @@ The poller backs off exponentially on consecutive failures (first retry after on
 - `GET /api/health` poll status, `feedStale` (no successful poll for more than 180 s).
 - `GET /api/live` aircraft seen in the last 120 s, 5 s server cache.
 - `GET /api/airports` IATA, name.
-- `GET /api/search?origin=&dest=&date=YYYY-MM-DD&at=HH:MM` WAT. Date must be today WAT through today + 60 days. Returns candidates with p10/p50/p90 departure times, score, sample count, tail-aircraft status, and an `insufficient` list for flights with fewer than 5 observed departures.
+- `GET /api/search?origin=&dest=&date=YYYY-MM-DD&at=HH:MM` WAT. Date must be today WAT through today + 60 days. Returns candidates with `safeBy` (conservative likely-departed-by time), p10/p50/p90 departure times, score, sample count, tail-aircraft status, and an `insufficient` list for flights with fewer than 5 observed departures.
 Validation errors return `{"error": "invalid_airport" | "invalid_date" | "invalid_time", "field"?}` with HTTP 400.
 
 ## Docker

@@ -253,7 +253,7 @@ describe('GET /api/search', () => {
       generatedAt: new Date(NOW_SEC * 1000).toISOString(),
       dataAsOf: new Date((NOW_SEC - 20) * 1000).toISOString(),
       feedStale: false,
-      modelVersion: 'live-v3-2026-11-28',
+      modelVersion: 'live-v4-2026-11-29',
     });
     expect(body.candidates).toEqual([
       {
@@ -264,10 +264,10 @@ describe('GET /api/search', () => {
         // All five samples are at 14:40, inside the [13:30, 15:00] window.
         score: 1,
         n: 5,
-        p10: '14:28',
+        p10: '14:16',
         p50: '14:40',
-        p90: '14:52',
-        safeBy: '13:30',
+        p90: '15:16',
+        safeBy: '13:18',
         tail: { reg: '5N-LATEST', status: 'unknown', adjusted: false },
       },
     ]);
@@ -454,7 +454,7 @@ describe('GET /api/search forecast audit log', () => {
     // P47001 has only two samples, so it is insufficient and never logged.
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      forecast_key: `${NOW_SEC}|LOS|ABV|2026-05-14|14:00|P47443|live-v3-2026-11-28`,
+      forecast_key: `${NOW_SEC}|LOS|ABV|2026-05-14|14:00|P47443|live-v4-2026-11-29`,
       issued_at: NOW_SEC,
       created_at: NOW_SEC,
       target_ts: watTs('2026-05-14', 14 * 60),
@@ -465,10 +465,10 @@ describe('GET /api/search forecast audit log', () => {
       origin: 'LOS',
       dest: 'ABV',
       at_min: 14 * 60,
-      p10: 14 * 60 + 28,
+      p10: 14 * 60 + 16,
       p50: 14 * 60 + 40,
-      p90: 14 * 60 + 52,
-      safe_by: 13 * 60 + 30,
+      p90: 15 * 60 + 16,
+      safe_by: 13 * 60 + 18,
       n: 5,
       score: 1,
       tail_reg: '5N-LATEST',
@@ -476,7 +476,7 @@ describe('GET /api/search forecast audit log', () => {
       tail_adjusted: 0,
       feed_stale: 0,
       event_max_id: 7,
-      model_version: 'live-v3-2026-11-28',
+      model_version: 'live-v4-2026-11-29',
     });
     await app.close();
   });
