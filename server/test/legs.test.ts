@@ -100,6 +100,46 @@ describe('applySnapshot transitions', () => {
     });
   });
 
+  it('derives a long-gap DEP only when the airborne frame is near the origin', () => {
+    const db = makeDb();
+    applySnapshot(db, [observe({ ts: 1000 })], 1000);
+    // 600s gap, but first airborne frame is still at LOS coords: liftoff is
+    // bounded shortly before it, so the DEP is derived at the frame time.
+    const near = applySnapshot(
+      db,
+      [observe({ ts: 1600, onGround: false, altFt: 1500, gsKt: 160 })],
+      1600,
+    );
+    expect(near).toEqual({ deps: 1, arrs: 0 });
+    expect(eventRows(db)).toEqual([
+      { hex: 'TEST01', kind: 'DEP', airport: 'LOS', dest: 'ABV', ts: 1600, flt: 'P47443' },
+    ]);
+
+    const dbFar = makeDb();
+    applySnapshot(dbFar, [observe({ ts: 1000 })], 1000);
+    const far = applySnapshot(
+      dbFar,
+      [observe({ ts: 1600, onGround: false, altFt: 15000, gsKt: 420, lat: 7.5, lon: 5.0 })],
+      1600,
+    );
+    expect(far).toEqual({ deps: 0, arrs: 0 });
+    expect(eventRows(dbFar)).toHaveLength(0);
+  });
+
+  it('derives a long-gap ARR only when the on-ground frame is near the destination', () => {
+    const db = makeDb();
+    applySnapshot(db, [observe({ ts: 1000, onGround: false, altFt: 10000, gsKt: 300 })], 1000);
+    const near = applySnapshot(
+      db,
+      [observe({ ts: 2400, onGround: true, altFt: 0, gsKt: 0, lat: 9.0068, lon: 7.2632 })],
+      2400,
+    );
+    expect(near).toEqual({ deps: 0, arrs: 1 });
+    expect(eventRows(db)).toEqual([
+      { hex: 'TEST01', kind: 'ARR', airport: 'ABV', dest: null, ts: 2400, flt: 'P47443' },
+    ]);
+  });
+
   it('suppresses duplicate events through the UNIQUE(hex, kind, ts) constraint', () => {
     const db = makeDb();
     applySnapshot(db, [observe({ ts: 1000 })], 1000);

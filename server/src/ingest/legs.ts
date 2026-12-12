@@ -6,8 +6,13 @@ export interface SnapshotResult {
   arrs: number;
 }
 
-/** Consecutive observations further apart than this never produce an event. */
+/** Consecutive observations within this gap always produce transition events. */
 export const MAX_EVENT_GAP_SEC = 300;
+/**
+ * Beyond MAX_EVENT_GAP_SEC, a transition is still derived when the airborne
+ * (DEP) or on-ground (ARR) frame is within AIRPORT_MATCH_MAX_NM of the
+ * airport, which bounds the true transition time to shortly before that frame.
+ */
 
 /** Aircraft states not refreshed for this long are purged. */
 export const STATE_TTL_SEC = 86_400;
@@ -42,9 +47,11 @@ export function applySnapshot(db: Db, aircraft: Aircraft[], nowSec: number): Sna
       airline: string | null;
       orig: string | null;
       dest: string | null;
+      lat: number;
+      lon: number;
       ts: number;
     }
-  >('SELECT on_ground, flt, airline, orig, dest, ts FROM aircraft_state WHERE hex = ?');
+  >('SELECT on_ground, flt, airline, orig, dest, lat, lon, ts FROM aircraft_state WHERE hex = ?');
   const upsertState = db.prepare(`
     INSERT INTO aircraft_state (
       hex, reg, type, flt, airline, lat, lon, alt_ft, gs_kt, hdg,
@@ -171,9 +178,11 @@ export function applySnapshot(db: Db, aircraft: Aircraft[], nowSec: number): Sna
         });
       }
 
-      if (prev === undefined || cur.ts - prev.ts > MAX_EVENT_GAP_SEC) {
+      if (prev === undefined) {
         continue;
       }
+      const gapSec = cur.ts - prev.ts;
+      const longGap = gapSec > MAX_EVENT_GAP_SEC;
 
       if (prev.on_ground === 1 && !cur.onGround) {
         // A null origin is recoverable from the takeoff position: the first
@@ -186,16 +195,36 @@ export function applySnapshot(db: Db, aircraft: Aircraft[], nowSec: number): Sna
           const depDest = cur.dest ?? prev.dest;
           const validDest =
             depDest !== null && airportExists.get(depDest) !== undefined ? depDest : null;
-          deps += insertEvent.run({
-            hex: cur.hex,
-            reg: cur.reg,
-            flt: cur.flt ?? prev.flt,
-            airline: cur.airline ?? prev.airline,
-            kind: 'DEP',
-            airport: resolvedOrigin,
-            dest: validDest,
-            ts: cur.ts,
-          }).changes;
+          let eventTs = cur.ts;
+          let deriveDep = true;
+          if (longGap) {
+            const originAirport = seededAirports.find((ap) => ap.iata === resolvedOrigin);
+            if (originAirport === undefined) {
+              deriveDep = false;
+            } else {
+              const distNm = haversineNm(cur.lat, cur.lon, originAirport.lat, originAirport.lon);
+              const prevDistNm = haversineNm(prev.lat, prev.lon, originAirport.lat, originAirport.lon);
+              const prevAtOrigin = prevDistNm > AIRPORT_MATCH_MAX_NM ? prev.orig === resolvedOrigin : true;
+              if (distNm > AIRPORT_MATCH_MAX_NM || !prevAtOrigin) {
+                deriveDep = false;
+              } else {
+                const speedKt = Math.max(cur.gsKt ?? 150, 120);
+                eventTs = Math.max(prev.ts + 1, cur.ts - Math.round((distNm / speedKt) * 3600));
+              }
+            }
+          }
+          if (deriveDep) {
+            deps += insertEvent.run({
+              hex: cur.hex,
+              reg: cur.reg,
+              flt: cur.flt ?? prev.flt,
+              airline: cur.airline ?? prev.airline,
+              kind: 'DEP',
+              airport: resolvedOrigin,
+              dest: validDest,
+              ts: eventTs,
+            }).changes;
+          }
         }
         continue;
       }
@@ -211,6 +240,14 @@ export function applySnapshot(db: Db, aircraft: Aircraft[], nowSec: number): Sna
           hasOpenDep.get(cur.hex, cur.ts - BACKFILL_DEP_WINDOW_SEC, cur.ts) !== undefined
         ) {
           arrAirport = nearestSeededAirport(cur.lat, cur.lon);
+        }
+
+        if (arrAirport !== null && longGap) {
+          const arrAirportRow = seededAirports.find((ap) => ap.iata === arrAirport);
+          const arrDistNm = arrAirportRow === undefined ? Number.POSITIVE_INFINITY : haversineNm(cur.lat, cur.lon, arrAirportRow.lat, arrAirportRow.lon);
+          if (arrDistNm > AIRPORT_MATCH_MAX_NM) {
+            arrAirport = null;
+          }
         }
 
         if (arrAirport !== null) {
