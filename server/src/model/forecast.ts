@@ -25,10 +25,10 @@ const STATE_FRESH_SEC = 120;
 export const RECENCY_HALF_LIFE_DAYS = 6.0;
 /**
  * Minutes to subtract from p10 for `safeBy`, by the predicted third of day
- * (`p50`): early, midday, then evening. Calibrated to ~5% of observed
- * departures leaving before `safeBy`.
+ * (`p50`): early, midday, then evening. Conservative margins targeting a
+ * low-single-digit rate of departures leaving before `safeBy`.
  */
-export const SAFE_BY_DELTA_MIN: readonly [number, number, number] = [3, 13, 58];
+export const SAFE_BY_DELTA_MIN: readonly [number, number, number] = [40, 45, 60];
 /**
  * Share of the latest observed departure's residual (against the forecast p50)
  * carried into the [p10, p90] band, and the cap on that upward shift. Both are
@@ -37,15 +37,15 @@ export const SAFE_BY_DELTA_MIN: readonly [number, number, number] = [3, 13, 58];
 const LATEST_RESIDUAL_SLOPE = 0.25;
 const LATEST_RESIDUAL_CAP_MIN = 45;
 /** Half-width floor and caps (minutes) for the [p10, p90] likely-takeoff window. */
-const MIN_HALF_LOW_MIN = 24;
-const MIN_HALF_HIGH_MIN = 36;
-const MAX_HALF_LOW_MIN = 52;
-const MAX_HALF_HIGH_MIN = 62;
-/** MAD multipliers calibrated to ~80% interval coverage on observed departures. */
+const MIN_HALF_LOW_MIN = 80;
+const MIN_HALF_HIGH_MIN = 120;
+const MAX_HALF_LOW_MIN = 110;
+const MAX_HALF_HIGH_MIN = 170;
+/** MAD multipliers inside conservative floors/caps targeting high interval coverage. */
 const HALF_LOW_MAD_MULT = 2.4;
 /** KAN has a measured extreme-delay tail; keep a wide epistemic band. */
-const KAN_MIN_HALF_LOW_MIN = 90;
-const KAN_MIN_HALF_HIGH_MIN = 120;
+const KAN_MIN_HALF_LOW_MIN = 150;
+const KAN_MIN_HALF_HIGH_MIN = 210;
 const HALF_HIGH_MAD_MULT = 3.0;
 /** Typical domestic cruise ground speed (knots) when estimating outstation transit. */
 const CRUISE_SPEED_KT = 340;
@@ -762,6 +762,73 @@ function watDayStartSec(dateWat: string): number {
   return Date.UTC(year, month - 1, day) / 1000 - WAT_OFFSET_SEC;
 }
 
+/** Median observed block minutes for a flight/route from paired DEP→ARR events. */
+function medianBlockMinutes(
+  db: Db,
+  flt: string | null,
+  fromAirport: string,
+  toAirport: string,
+  sinceTs: number,
+  untilTs: number,
+): number | null {
+  interface BlockRow { reg: string | null; flt: string | null; ts: number }
+  const durationsFor = (onlyFlt: string | null): number[] => {
+    const fltClause = onlyFlt === null ? '' : ' AND flt=:flt';
+    const depRows = db.prepare(`SELECT reg, flt, ts FROM events WHERE kind='DEP' AND airport=:fromA AND dest=:toA AND ts BETWEEN :since AND :until${fltClause} ORDER BY ts ASC`).all({ fromA: fromAirport, toA: toAirport, since: sinceTs, until: untilTs, flt: onlyFlt }) as BlockRow[];
+    const arrRows = db.prepare(`SELECT reg, flt, ts FROM events WHERE kind='ARR' AND airport=:toA AND ts BETWEEN :since AND :until${fltClause} ORDER BY ts ASC`).all({ toA: toAirport, since: sinceTs, until: untilTs, flt: onlyFlt }) as BlockRow[];
+    const durations: number[] = [];
+    for (const dep of depRows) {
+      if (dep.reg === null) continue;
+      for (const arr of arrRows) {
+        if (arr.reg !== dep.reg) continue;
+        const durSec = arr.ts - dep.ts;
+        if (durSec >= 600 && 18000 >= durSec) { durations.push(durSec / 60); break; }
+      }
+    }
+    return durations;
+  };
+  const medianOf = (vals: number[]): number | null => {
+    if (3 > vals.length) return null;
+    const sorted = [...vals].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)] ?? null;
+  };
+  return medianOf(durationsFor(flt)) ?? medianOf(durationsFor(null));
+}
+
+/** Event-only airborne inbound link: latest DEP to origin with no arrival yet. */
+function airborneInboundShift(
+  db: Db,
+  input: ForecastInput,
+  reg: string | null,
+  latestAirline: string | null,
+  sinceTs: number,
+  samples: number[],
+): { timestamps: number[]; readyFloorMin: number | null; tail: TailInfo } | null {
+  if (reg === null || input.feedStale || input.dateWat !== todayWat(input.nowSec)) {
+    return null;
+  }
+  interface DepLegRow { flt: string | null; airport: string; ts: number }
+  const legs = db.prepare("SELECT flt, airport, ts FROM events WHERE kind='DEP' AND dest=:origin AND reg=:reg AND ts BETWEEN :since AND :ref ORDER BY ts DESC LIMIT 1").all({ origin: input.origin, reg, since: input.nowSec - HISTORY_TAIL_MAX_SEC, ref: input.nowSec }) as DepLegRow[];
+  const leg = legs[0];
+  if (leg === undefined) {
+    return null;
+  }
+  const arrived = db.prepare("SELECT ts FROM events WHERE kind='ARR' AND airport=:origin AND reg=:reg AND ts BETWEEN :after AND :ref ORDER BY ts ASC LIMIT 1").get({ origin: input.origin, reg, after: leg.ts, ref: input.nowSec }) as { ts: number } | undefined;
+  if (arrived !== undefined) {
+    return null;
+  }
+  const blockMin = medianBlockMinutes(db, leg.flt, leg.airport, input.origin, sinceTs, input.nowSec);
+  if (blockMin === null) {
+    return null;
+  }
+  const turnaroundMin = latestAirline === null ? DEFAULT_TURNAROUND_MIN : turnaroundMedianMin(db, input.origin, latestAirline, sinceTs, input.nowSec);
+  const readyTs = Math.floor(leg.ts + Math.round((blockMin + turnaroundMin) * 60));
+  if (watDateStr(readyTs) !== input.dateWat) {
+    return null;
+  }
+  return { timestamps: samples, readyFloorMin: minuteOfDayWat(readyTs), tail: { reg, status: 'inbound', adjusted: true } };
+}
+
 /**
  * History tail link for today's departures when the live aircraft state does
  * not apply. Finds the aircraft's latest arrival at the origin within 12 h that
@@ -795,7 +862,7 @@ function landedInboundShift(
       ref: input.nowSec,
     });
   if (inbound === undefined) {
-    return null;
+    return airborneInboundShift(db, input, reg, latestAirline, sinceTs, samples);
   }
   const departedSince = db
     .prepare<
@@ -832,6 +899,7 @@ function landedInboundShift(
         before: watDayStartSec(input.dateWat),
       })
       .map((row) => minuteOfDayWat(row.ts))
+      .filter((min) => 180 >= Math.abs(wrapMinutes(min - minuteOfDayWat(inbound.ts))))
       .sort((left, right) => left - right);
     if (priorArrivals.length >= MIN_SAMPLES) {
       const medianMin = priorArrivals[Math.floor(priorArrivals.length / 2)]!;
@@ -851,8 +919,7 @@ function landedInboundShift(
       : 0;
   if (
     readyFloorMin !== null &&
-    readyFloorMin > unadjustedMed &&
-    readyTs >= input.nowSec - 15 * 60
+    readyFloorMin > unadjustedMed
   ) {
     return {
       timestamps: samples,

@@ -180,12 +180,12 @@ describe('forecast on a seeded database', () => {
     expect(candidate.n).toBe(19);
     expect(candidate.n).toBeGreaterThanOrEqual(5);
     // Recency-weighted + MAD-Winsorized tight forecast anchors on the 14:40 slot
-    // and trims the 19:10 outliers so the [p10, p90] window stays at the 60-minute
-    // minimum instead of the 270-minute 14:40..19:10 span. The tail is
+    // and trims the 19:10 outliers so the [p10, p90] window stays at the
+    // 200-minute conservative minimum instead of the 270-minute span. The tail is
     // unadjusted, so the observed-only prior reads yesterday's 19:10 departure
     // as a +270 residual and applies the 45-minute cap: 14:40 + 45 = 15:25.
     expect(candidate.p50).toBe(15 * 60 + 25);
-    expect(candidate.p90 - candidate.p10).toBeLessThanOrEqual(60);
+    expect(candidate.p90 - candidate.p10).toBeLessThanOrEqual(200);
     expect(candidate.score).toBeGreaterThan(0.5);
     expect(candidate.score).toBeLessThanOrEqual(1);
     // Same-day search with a stale feed never adjusts and reports unknown.
@@ -206,7 +206,7 @@ describe('forecast on a seeded database', () => {
 
     expect(result.candidates).toHaveLength(1);
     const candidate = result.candidates[0]!;
-    // 14:40+ WAT is in the late third of the day, so the delta is 58 minutes.
+    // 14:40+ WAT is in the late third of the day, so the delta is 60 minutes.
     expect(candidate.p50).toBeGreaterThanOrEqual(845);
     expect(candidate.safeBy).toBe(candidate.p10 - SAFE_BY_DELTA_MIN[2]);
     expect(candidate.safeBy).toBeLessThanOrEqual(candidate.p10);
@@ -228,13 +228,13 @@ describe('forecast on a seeded database', () => {
       base - 7 * 86_400 + (14 * 60 + 21) * 60,
     ];
     const stats = estimateTightForecast(timestamps, null, 14 * 60);
-    // Tracks the recent regime shift (~15:25..15:40) and clamps the 161m raw
-    // span to the calibrated 114m ceiling (52m below, 62m above).
+    // Tracks the recent regime shift (~15:25..15:40) within the conservative
+    // calibrated ceilings (110m below, 170m above).
     expect(stats.p50).toBeGreaterThanOrEqual(15 * 60 + 20);
     expect(stats.p50).toBeLessThanOrEqual(15 * 60 + 45);
-    expect(stats.p90 - stats.p10).toBeLessThanOrEqual(114);
-    expect(stats.p50 - stats.p10).toBeLessThanOrEqual(52);
-    expect(stats.p90 - stats.p50).toBeLessThanOrEqual(62);
+    expect(stats.p90 - stats.p10).toBeLessThanOrEqual(280);
+    expect(stats.p50 - stats.p10).toBeLessThanOrEqual(110);
+    expect(stats.p90 - stats.p50).toBeLessThanOrEqual(170);
   });
 
   it('keeps the window narrow when a flight departs at a stable time', () => {
@@ -244,8 +244,8 @@ describe('forecast on a seeded database', () => {
     );
     const stats = estimateTightForecast(timestamps, null, 14 * 60);
     expect(stats.p50).toBe(15 * 60 + 30);
-    // Zero spread keeps the asymmetric 24m/36m minimum half-window.
-    expect(stats.p90 - stats.p10).toBeLessThanOrEqual(60);
+    // Zero spread keeps the asymmetric 80m/120m minimum half-window.
+    expect(stats.p90 - stats.p10).toBeLessThanOrEqual(200);
   });
 
   it('keeps a wide disruption band for KAN routes', () => {
@@ -267,8 +267,8 @@ describe('forecast on a seeded database', () => {
 
     expect(result.candidates).toHaveLength(1);
     const candidate = result.candidates[0]!;
-    expect(candidate.p10).toBeLessThanOrEqual(candidate.p50 - 90);
-    expect(candidate.p90).toBeGreaterThanOrEqual(candidate.p50 + 120);
+    expect(candidate.p10).toBeLessThanOrEqual(candidate.p50 - 150);
+    expect(candidate.p90).toBeGreaterThanOrEqual(candidate.p50 + 210);
   });
 
   it('uses the events_lookup index for the departure sample query', () => {
@@ -586,42 +586,42 @@ describe('observed-only latest residual prior', () => {
     // The weekend observation never reaches `n`, but it does drive the shift.
     expect(candidate.n).toBe(8);
     expect(candidate.tail).toEqual({ reg: '5N-R1', status: 'unknown', adjusted: false });
-    expect(candidate.p10).toBe(10 * 60 - 4);
+    expect(candidate.p10).toBe(10 * 60 - 60);
     expect(candidate.p50).toBe(10 * 60 + 20);
-    expect(candidate.p90).toBe(10 * 60 + 56);
-    // The shifted p10 is 596; the pre-shift safeBy floor is 563.
-    expect(candidate.safeBy).toBe(10 * 60 - 17);
+    expect(candidate.p90).toBe(10 * 60 + 140);
+    // The shifted p10 is 540; the pre-shift safeBy floor is 475.
+    expect(candidate.safeBy).toBe(10 * 60 - 105);
   });
 
   it('caps the shift at 45 minutes', () => {
     // Sunday 13:20 against a 10:00 band: +200 residual, 25% = 50, capped to 45.
     const candidate = topCandidate(residualDb(10 * 60, 13 * 60 + 20), 10 * 60);
 
-    expect(candidate.p10).toBe(10 * 60 + 21);
+    expect(candidate.p10).toBe(10 * 60 - 35);
     expect(candidate.p50).toBe(10 * 60 + 45);
-    expect(candidate.p90).toBe(10 * 60 + 81);
-    expect(candidate.safeBy).toBe(10 * 60 + 8);
+    expect(candidate.p90).toBe(10 * 60 + 165);
+    expect(candidate.safeBy).toBe(10 * 60 - 80);
   });
 
   it('does not shift on a negative latest residual', () => {
     // Sunday 09:30 before a 10:00 band: -30 residual, floored at 0.
     const candidate = topCandidate(residualDb(10 * 60, 9 * 60 + 30), 10 * 60);
 
-    expect(candidate.p10).toBe(10 * 60 - 24);
+    expect(candidate.p10).toBe(10 * 60 - 80);
     expect(candidate.p50).toBe(10 * 60);
-    expect(candidate.p90).toBe(10 * 60 + 36);
-    expect(candidate.safeBy).toBe(10 * 60 - 37);
+    expect(candidate.p90).toBe(10 * 60 + 120);
+    expect(candidate.safeBy).toBe(10 * 60 - 125);
   });
 
   it('never moves safeBy earlier when the shift crosses a p50 tier boundary', () => {
     // 13:50 band with a Sunday 15:00 departure: +70 residual, 25% = +17.5 -> +18.
     const candidate = topCandidate(residualDb(13 * 60 + 50, 15 * 60), 13 * 60 + 50);
 
-    expect(candidate.p50).toBe(13 * 60 + 50 + 18); // 848: the late tier (58)
-    expect(candidate.p10).toBe(13 * 60 + 44);
-    // Pre-shift safeBy was 806 - 13 = 793; the same +18 shift preserves the
-    // pre-shift safety tier instead of re-tiering to the less-conservative 58.
-    expect(candidate.safeBy).toBe(13 * 60 + 31);
+    expect(candidate.p50).toBe(13 * 60 + 50 + 18); // 848: the late tier (60)
+    expect(candidate.p10).toBe(13 * 60 - 12);
+    // Pre-shift safeBy was 750 - 45 = 705; the same +18 shift preserves the
+    // pre-shift safety tier instead of re-tiering to the less-conservative 60.
+    expect(candidate.safeBy).toBe(12 * 60 + 3);
   });
 
   it('does not wrap an earlier daily slot into a positive residual', () => {
@@ -629,10 +629,10 @@ describe('observed-only latest residual prior', () => {
     // The 14-hour gap is another slot, not a 6-hour delay of the 21:00 flight.
     const candidate = topCandidate(residualDb(21 * 60, 7 * 60), 21 * 60);
 
-    expect(candidate.p10).toBe(21 * 60 - 24);
+    expect(candidate.p10).toBe(21 * 60 - 80);
     expect(candidate.p50).toBe(21 * 60);
-    expect(candidate.p90).toBe(21 * 60 + 36);
-    expect(candidate.safeBy).toBe(21 * 60 - 82);
+    expect(candidate.p90).toBe(21 * 60 + 120);
+    expect(candidate.safeBy).toBe(21 * 60 - 140);
   });
 });
 
@@ -746,7 +746,7 @@ describe('fresh aircraft_state tail guard', () => {
     expect(candidate.tail).toEqual({ reg: PRIOR_TAIL, status: 'unknown', adjusted: false });
     // No live floor and no landed-inbound +70 shift: the 14:40 band is untouched.
     expect(candidate.p50).toBe(14 * 60 + 40);
-    expect(candidate.p10).toBe(14 * 60 + 16);
+    expect(candidate.p10).toBe(13 * 60 + 20);
   });
 
   it('does not floor when several fresh regs claim the same flight number', () => {
