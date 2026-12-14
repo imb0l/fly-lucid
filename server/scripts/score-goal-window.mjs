@@ -38,6 +38,25 @@ for (const oneDay of days) {
   }
 }
 const dayStart = dayStartOf(days[0]);
+if (opt('include-lock', null) !== null) {
+  for (const oneDay of days) {
+    const ds0 = dayStartOf(oneDay);
+    const lockPath = path.join(ROOT, `docs/forecast/live-lock-${oneDay}-v6-preflight.csv`);
+    if (!fs.existsSync(lockPath)) continue;
+    const [lhead, ...llines] = fs.readFileSync(lockPath, 'utf8').trim().split('\n');
+    const lcols = lhead.split(',');
+    const lidx = (n) => lcols.indexOf(n);
+    for (const line of llines) {
+      if (!line.trim()) continue;
+      const c = line.split(',');
+      if (c[lidx('status')] !== 'candidate') continue;
+      const schedMin = toMin(c[lidx('sched_wat')]);
+      const schedTs = ds0 + schedMin * 60;
+      if (!(schedTs > startTs) || schedTs > startTs + 7200 || schedTs > endTs) continue;
+      rows.push({ horizon: 0, day: oneDay, dayStart: ds0, capturedAt: Number(c[lidx('captured_at_ts')]), schedMin, schedTs, flt: c[lidx('flt')], orig: c[lidx('orig')], dest: c[lidx('dest')], carrier: c[lidx('carrier')], p50: toMin(c[lidx('p50')]), p10: toMin(c[lidx('p10')]), p90: toMin(c[lidx('p90')]), safeBy: toMin(c[lidx('safe_by')]), n: Number(c[lidx('n')]), modelVersion: c[lidx('model_version')] });
+    }
+  }
+}
 const require = createRequire(path.join(ROOT, 'server/package.json'));
 const Database = require('better-sqlite3');
 const db = new Database(path.join(ROOT, 'server/data/fly.db'), { readonly: true });
@@ -54,7 +73,11 @@ rows.forEach((r, bi) => {
 });
 candidates.sort((a, b) => a.abs - b.abs);
 const usedB = new Set(); const usedT = new Set(); const matchTs = new Map();
-for (const c of candidates) { if (usedB.has(c.bi) || usedT.has(c.ts)) continue; usedB.add(c.bi); usedT.add(c.ts); matchTs.set(c.bi, c.ts); }
+for (const c of candidates) {
+  const tkey = `${rows[c.bi].horizon}|${c.ts}`;
+  if (usedB.has(c.bi) || usedT.has(tkey)) continue;
+  usedB.add(c.bi); usedT.add(tkey); matchTs.set(c.bi, c.ts);
+}
 const scored = [];
 rows.forEach((r, bi) => { const ts = matchTs.get(bi); if (ts !== undefined) scored.push({ ...r, actualTs: ts, actMin: (ts - r.dayStart) / 60 }); });
 const avg = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
@@ -72,4 +95,4 @@ const kan = summarize('KAN either end', scored.filter((r) => r.orig === 'KAN' ||
 const outPath = opt('out', path.join(ROOT, `docs/forecast/goal-window-${day}.md`));
 const md = [`# Goal-window score — ${day} (WAT)`, '', `Window: (${startIso}, +24h], scheduled departures only. Horizon: ${horizonArg}.`, `Snapshot rows in window: ${rows.length}; scored with observed actual: ${scored.length}.`, '', '| Subset | n | MAE | Median abs err | Bias | Coverage | Mean width | safeBy-late |', '|---|---:|---:|---:|---:|---:|---:|---:|', `| ${overall.name} | ${overall.n} | ${overall.mae ?? 'n/a'} | ${overall.medianAbs ?? 'n/a'} | ${overall.bias ?? 'n/a'} | ${overall.coveragePct ?? 'n/a'}% | ${overall.meanWidth ?? 'n/a'} | ${overall.safeByLatePct ?? 'n/a'}% (${overall.late ?? 0}) |`, `| ${kan.name} | ${kan.n} | ${kan.mae ?? 'n/a'} | ${kan.medianAbs ?? 'n/a'} | ${kan.bias ?? 'n/a'} | ${kan.coveragePct ?? 'n/a'}% | ${kan.meanWidth ?? 'n/a'} | ${kan.safeByLatePct ?? 'n/a'}% (${kan.late ?? 0}) |`, '', '## By origin', '', '| Origin | n | MAE | Bias | Coverage | safeBy-late |', '|---|---:|---:|---:|---:|---:|', ...group((r) => r.orig).map((s) => `| ${s.name} | ${s.n} | ${s.mae} | ${s.bias} | ${s.coveragePct}% | ${s.safeByLatePct}% |`), ''].join('\n');
 fs.writeFileSync(outPath, md);
-console.log(JSON.stringify({ day, startIso, endIso: new Date(endTs * 1000).toISOString(), horizonArg, rows: rows.length, scored: scored.length, overall, kan, byOrigin: group((r) => r.orig), out: path.relative(ROOT, outPath) }, null, 2));
+console.log(JSON.stringify({ day, startIso, endIso: new Date(endTs * 1000).toISOString(), horizonArg, includeLock: opt('include-lock', null) !== null, rows: rows.length, scored: scored.length, overall, kan, byHorizon: group((r) => r.horizon), byOrigin: group((r) => r.orig), out: path.relative(ROOT, outPath) }, null, 2));
