@@ -80,6 +80,34 @@ describe('WAT calendar helpers', () => {
   });
 });
 
+describe('recent origin congestion shift', () => {
+  it('shifts p50 later when recent origin departures are delayed', () => {
+    const db = openDb(':memory:');
+    db.prepare('INSERT INTO airports (iata, icao, name, lat, lon) VALUES (?, ?, ?, ?, ?)').run('LOS', 'DNMM', 'Lagos', 6.5774, 3.3212);
+    db.prepare('INSERT INTO airports (iata, icao, name, lat, lon) VALUES (?, ?, ?, ?, ?)').run('ABV', 'DNAA', 'Abuja', 9.0068, 7.2632);
+    const insertDep = db.prepare("INSERT INTO events (hex, reg, flt, airline, kind, airport, dest, ts) VALUES (@hex, @reg, @flt, @airline, 'DEP', 'LOS', 'ABV', @ts)");
+    const base = watsMidnightUtc('2026-03-02');
+    const at = (min: number, daysBack: number) => base - daysBack * 86400 + min * 60;
+    let i = 1;
+    while (10 >= i) {
+      insertDep.run({ hex: `TGT${i}`, reg: `5N-T${i}`, flt: 'P47443', airline: 'APO', ts: at(600, i) });
+      i += 1;
+    }
+    for (const flt of ['XX100', 'XX200', 'XX300']) {
+      let d = 1;
+      while (6 >= d) {
+        insertDep.run({ hex: `${flt}${d}`, reg: `5N-C${d}`, flt, airline: 'APO', ts: at(480, d) });
+        d += 1;
+      }
+      insertDep.run({ hex: `${flt}T`, reg: '5N-CT', flt, airline: 'APO', ts: at(540, 0) });
+    }
+    const result = forecast(db, { origin: 'LOS', dest: 'ABV', dateWat: '2026-03-02', atMin: 600, nowSec: at(570, 0), feedStale: true });
+    const candidate = result.candidates.find((c) => c.flightNo === 'P47443');
+    expect(candidate?.p50).toBe(630);
+    expect(candidate?.safeBy).toBe(505);
+  });
+});
+
 describe('forecast on a seeded database', () => {
   const TODAY = '2026-03-02'; // Monday, WAT
   const NOW_SEC = Date.UTC(2026, 2, 2, 12, 0) / 1000; // 13:00 WAT

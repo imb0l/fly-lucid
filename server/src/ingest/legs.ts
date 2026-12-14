@@ -9,9 +9,10 @@ export interface SnapshotResult {
 /** Consecutive observations within this gap always produce transition events. */
 export const MAX_EVENT_GAP_SEC = 300;
 /**
- * Beyond MAX_EVENT_GAP_SEC, a transition is still derived when the airborne
- * (DEP) or on-ground (ARR) frame is within AIRPORT_MATCH_MAX_NM of the
- * airport, which bounds the true transition time to shortly before that frame.
+ * Beyond MAX_EVENT_GAP_SEC, a DEP is still derived when the first airborne
+ * frame is within AIRPORT_MATCH_MAX_NM of the origin, which bounds liftoff
+ * to shortly before that frame. ARR is not derived across long gaps: an
+ * on-ground frame near the airport can be hours after touchdown.
  */
 
 /** Aircraft states not refreshed for this long are purged. */
@@ -242,12 +243,8 @@ export function applySnapshot(db: Db, aircraft: Aircraft[], nowSec: number): Sna
           arrAirport = nearestSeededAirport(cur.lat, cur.lon);
         }
 
-        if (arrAirport !== null && longGap) {
-          const arrAirportRow = seededAirports.find((ap) => ap.iata === arrAirport);
-          const arrDistNm = arrAirportRow === undefined ? Number.POSITIVE_INFINITY : haversineNm(cur.lat, cur.lon, arrAirportRow.lat, arrAirportRow.lon);
-          if (arrDistNm > AIRPORT_MATCH_MAX_NM) {
-            arrAirport = null;
-          }
+        if (longGap) {
+          arrAirport = null;
         }
 
         if (arrAirport !== null) {

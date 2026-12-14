@@ -22,7 +22,7 @@ const MAX_CANDIDATES = 10;
 /** Aircraft states must be at least this fresh to drive tail adjustment. */
 const STATE_FRESH_SEC = 120;
 /** Exponential recency half-life (in days) for weighting observed departures. */
-export const RECENCY_HALF_LIFE_DAYS = 6.0;
+export const RECENCY_HALF_LIFE_DAYS = 12.0;
 /**
  * Minutes to subtract from p10 for `safeBy`, by the predicted third of day
  * (`p50`): early, midday, then evening. Conservative margins targeting a
@@ -957,6 +957,26 @@ export function forecast(db: Db, input: ForecastInput): ForecastResult {
   const sinceTs = input.nowSec - LOOKBACK_DAYS * DAY_SEC;
   const group = weekdayGroup(input.dateWat);
   const flights = routeFlights(db, input.origin, input.dest, sinceTs, input.nowSec);
+  const originRecent = db.prepare("SELECT flt, dest, ts FROM events WHERE kind='DEP' AND airport=:origin AND flt IS NOT NULL AND dest IS NOT NULL AND ts BETWEEN :since AND :until ORDER BY ts DESC LIMIT 30").all({ origin: input.origin, since: input.nowSec - 3 * 3600, until: input.nowSec }) as { flt: string; dest: string; ts: number }[];
+  const originMedianCache = new Map();
+  const originResiduals: number[] = [];
+  for (const ev of originRecent) {
+    const cacheKey = `${ev.flt}|${ev.dest}`;
+    if (!originMedianCache.has(cacheKey)) {
+      const priorTs = depSamples(db, input.origin, ev.dest, ev.flt, ev.ts - 3600 - 28 * 86400, ev.ts - 3600, null);
+      let med: number | null = null;
+      if (priorTs.length >= 5) {
+        const mins = priorTs.map(minuteOfDayWat).sort((a, b) => a - b);
+        med = mins[Math.floor(mins.length / 2)]!;
+      }
+      originMedianCache.set(cacheKey, med);
+    }
+    const medVal: number | null = originMedianCache.get(cacheKey);
+    if (medVal === null || medVal === undefined) continue;
+    originResiduals.push(wrapMinutes(minuteOfDayWat(ev.ts) - medVal));
+    if (originResiduals.length >= 10) break;
+  }
+  const recentOriginShift = originResiduals.length >= 3 ? Math.max(-45, Math.min(45, Math.round(0.5 * (originResiduals.reduce((s, x) => s + x, 0) / originResiduals.length)))) : 0;
   const candidates: ForecastCandidate[] = [];
   const insufficient: InsufficientFlight[] = [];
 
@@ -1022,6 +1042,11 @@ export function forecast(db: Db, input: ForecastInput): ForecastResult {
       input.atMin,
       group,
     );
+    if (recentOriginShift !== 0) {
+      stats.p10 = Math.max(0, Math.min(1439, stats.p10 + recentOriginShift));
+      stats.p50 = Math.max(0, Math.min(1439, stats.p50 + recentOriginShift));
+      stats.p90 = Math.max(0, Math.min(1439, stats.p90 + recentOriginShift));
+    }
     const kanDisruption = input.origin === 'KAN' || input.dest === 'KAN';
     const baseP10 = kanDisruption
       ? Math.min(stats.p10, Math.max(0, stats.p50 - KAN_MIN_HALF_LOW_MIN))

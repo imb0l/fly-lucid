@@ -126,7 +126,7 @@ describe('applySnapshot transitions', () => {
     expect(eventRows(dbFar)).toHaveLength(0);
   });
 
-  it('derives a long-gap ARR only when the on-ground frame is near the destination', () => {
+  it('does not derive a long-gap ARR: the on-ground frame can be hours after touchdown', () => {
     const db = makeDb();
     applySnapshot(db, [observe({ ts: 1000, onGround: false, altFt: 10000, gsKt: 300 })], 1000);
     const near = applySnapshot(
@@ -134,10 +134,8 @@ describe('applySnapshot transitions', () => {
       [observe({ ts: 2400, onGround: true, altFt: 0, gsKt: 0, lat: 9.0068, lon: 7.2632 })],
       2400,
     );
-    expect(near).toEqual({ deps: 0, arrs: 1 });
-    expect(eventRows(db)).toEqual([
-      { hex: 'TEST01', kind: 'ARR', airport: 'ABV', dest: null, ts: 2400, flt: 'P47443' },
-    ]);
+    expect(near).toEqual({ deps: 0, arrs: 0 });
+    expect(eventRows(db)).toHaveLength(0);
   });
 
   it('suppresses duplicate events through the UNIQUE(hex, kind, ts) constraint', () => {
