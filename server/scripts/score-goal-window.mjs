@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Score live snapshot forecasts in an exact prospective window (T, T+24h].
-// Usage: node server/scripts/score-goal-window.mjs --day YYYY-MM-DD --start ISO [--horizon 60|120|both] [--out path]
+// Usage: node server/scripts/score-goal-window.mjs --day YYYY-MM-DD[,YYYY-MM-DD] --start ISO [--horizon 60|120|both] [--out path]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -10,34 +10,38 @@ const argv = process.argv.slice(2);
 const opt = (name, dflt) => { const i = argv.indexOf('--' + name); return i >= 0 && argv[i + 1] ? argv[i + 1] : dflt; };
 const day = opt('day', null);
 const startIso = opt('start', null);
-if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !startIso) { console.error('usage: score-goal-window.mjs --day YYYY-MM-DD --start ISO [--horizon 60|120|both] [--out path]'); process.exit(2); }
+const days = String(day ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+if (!days.length || days.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d)) || !startIso) { console.error('usage: score-goal-window.mjs --day YYYY-MM-DD[,YYYY-MM-DD] --start ISO [--horizon 60|120|both] [--out path]'); process.exit(2); }
 const horizonArg = opt('horizon', '60');
 const startTs = Math.floor(new Date(startIso).getTime() / 1000);
 const endTs = startTs + 86400;
-const [Y, M, D] = day.split('-').map(Number);
-const dayStart = Date.UTC(Y, M - 1, D) / 1000 - 3600;
+const dayStartOf = (dstr) => { const [Y, M, D] = dstr.split('-').map(Number); return Date.UTC(Y, M - 1, D) / 1000 - 3600; };
 const toMin = (hm) => { const p = String(hm).split(':').map(Number); return p.length === 2 ? p[0] * 60 + p[1] : null; };
-const csvPath = path.join(ROOT, `docs/forecast/live-snapshots-${day}.csv`);
-if (!fs.existsSync(csvPath)) { console.error(`missing ${csvPath}`); process.exit(1); }
-const [header, ...lines] = fs.readFileSync(csvPath, 'utf8').trim().split('\n');
-const cols = header.split(',');
-const idx = (n) => cols.indexOf(n);
 const rows = [];
-for (const line of lines) {
-  if (!line.trim()) continue;
-  const c = line.split(',');
-  const horizon = Number(c[idx('horizon_min')]);
-  if (horizonArg !== 'both' && horizon !== Number(horizonArg)) continue;
-  if (c[idx('status')] !== 'candidate') continue;
-  const schedMin = toMin(c[idx('sched_wat')]);
-  const schedTs = dayStart + schedMin * 60;
-  if (!(schedTs > startTs) || schedTs > endTs) continue;
-  rows.push({ horizon, capturedAt: Number(c[idx('captured_at_ts')]), schedMin, schedTs, flt: c[idx('flt')], orig: c[idx('orig')], dest: c[idx('dest')], carrier: c[idx('carrier')], p50: toMin(c[idx('p50')]), p10: toMin(c[idx('p10')]), p90: toMin(c[idx('p90')]), safeBy: toMin(c[idx('safe_by')]), n: Number(c[idx('n')]), modelVersion: c[idx('model_version')] });
+for (const oneDay of days) {
+  const ds0 = dayStartOf(oneDay);
+  const csvPath = path.join(ROOT, `docs/forecast/live-snapshots-${oneDay}.csv`);
+  if (!fs.existsSync(csvPath)) { console.error(`missing ${csvPath}`); process.exit(1); }
+  const [header, ...lines] = fs.readFileSync(csvPath, 'utf8').trim().split('\n');
+  const cols = header.split(',');
+  const idx = (n) => cols.indexOf(n);
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const c = line.split(',');
+    const horizon = Number(c[idx('horizon_min')]);
+    if (horizonArg !== 'both' && horizon !== Number(horizonArg)) continue;
+    if (c[idx('status')] !== 'candidate') continue;
+    const schedMin = toMin(c[idx('sched_wat')]);
+    const schedTs = ds0 + schedMin * 60;
+    if (!(schedTs > startTs) || schedTs > endTs) continue;
+    rows.push({ horizon, day: oneDay, dayStart: ds0, capturedAt: Number(c[idx('captured_at_ts')]), schedMin, schedTs, flt: c[idx('flt')], orig: c[idx('orig')], dest: c[idx('dest')], carrier: c[idx('carrier')], p50: toMin(c[idx('p50')]), p10: toMin(c[idx('p10')]), p90: toMin(c[idx('p90')]), safeBy: toMin(c[idx('safe_by')]), n: Number(c[idx('n')]), modelVersion: c[idx('model_version')] });
+  }
 }
+const dayStart = dayStartOf(days[0]);
 const require = createRequire(path.join(ROOT, 'server/package.json'));
 const Database = require('better-sqlite3');
 const db = new Database(path.join(ROOT, 'server/data/fly.db'), { readonly: true });
-const actuals = db.prepare("SELECT flt, airport AS orig, dest, ts FROM events WHERE kind='DEP' AND flt IS NOT NULL AND dest IS NOT NULL AND ts BETWEEN :lo AND :hi ORDER BY ts ASC").all({ lo: dayStart - 86400, hi: dayStart + 2 * 86400 });
+const actuals = db.prepare("SELECT flt, airport AS orig, dest, ts FROM events WHERE kind='DEP' AND flt IS NOT NULL AND dest IS NOT NULL AND ts BETWEEN :lo AND :hi ORDER BY ts ASC").all({ lo: Math.min(...days.map(dayStartOf)) - 86400, hi: Math.max(...days.map(dayStartOf)) + 2 * 86400 });
 db.close();
 const byKey = new Map();
 for (const a of actuals) { const k = `${a.flt}|${a.orig}|${a.dest}`; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(a.ts); }
@@ -52,14 +56,14 @@ candidates.sort((a, b) => a.abs - b.abs);
 const usedB = new Set(); const usedT = new Set(); const matchTs = new Map();
 for (const c of candidates) { if (usedB.has(c.bi) || usedT.has(c.ts)) continue; usedB.add(c.bi); usedT.add(c.ts); matchTs.set(c.bi, c.ts); }
 const scored = [];
-rows.forEach((r, bi) => { const ts = matchTs.get(bi); if (ts !== undefined) scored.push({ ...r, actualTs: ts, actMin: (ts - dayStart) / 60 }); });
+rows.forEach((r, bi) => { const ts = matchTs.get(bi); if (ts !== undefined) scored.push({ ...r, actualTs: ts, actMin: (ts - r.dayStart) / 60 }); });
 const avg = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
 const median = (a) => a.length ? [...a].sort((x, y) => x - y)[Math.floor((a.length - 1) / 2)] : null;
 function summarize(name, rs) {
   if (!rs.length) return { name, n: 0 };
   const errs = rs.map((r) => r.actMin - r.p50);
   const covered = rs.filter((r) => r.actMin >= r.p10 && r.p90 >= r.actMin).length;
-  const late = rs.filter((r) => (dayStart + r.safeBy * 60) > r.actualTs).length;
+  const late = rs.filter((r) => (r.dayStart + r.safeBy * 60) > r.actualTs).length;
   return { name, n: rs.length, mae: +avg(errs.map(Math.abs)).toFixed(1), medianAbs: +median(errs.map(Math.abs)).toFixed(1), bias: +avg(errs).toFixed(1), coveragePct: +(100 * covered / rs.length).toFixed(1), meanWidth: +avg(rs.map((r) => r.p90 - r.p10)).toFixed(1), safeByLatePct: +(100 * late / rs.length).toFixed(1), late };
 }
 function group(fn) { const m = new Map(); for (const r of scored) { const k = fn(r); if (!m.has(k)) m.set(k, []); m.get(k).push(r); } return [...m.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0]))).map(([k, rs]) => summarize(String(k), rs)); }
