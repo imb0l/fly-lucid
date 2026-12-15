@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS weather_forecast (
 
 CREATE INDEX IF NOT EXISTS weather_airport_valid
   ON weather_forecast(airport, valid_at, fetched_at DESC);
+CREATE INDEX IF NOT EXISTS weather_fetched_at
+  ON weather_forecast(fetched_at);
 
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

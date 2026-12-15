@@ -6,6 +6,7 @@ import {
   buildWeatherUrl,
   fetchWeatherForecasts,
   parseWeatherPayload,
+  pruneWeatherForecasts,
   readWeatherFeature,
   readWeatherPair,
 } from '../src/ingest/weather.js';
@@ -98,6 +99,29 @@ describe('weather forecast ingestion and point-in-time lookup', () => {
     expect(requestedUrl).toContain('api.open-meteo.com');
     expect(rows).toHaveLength(2);
     expect(rows.every((row) => row.fetchedAt === 1234)).toBe(true);
+  });
+
+  it('prunes weather forecast rows older than the retention cutoff', () => {
+    const db = dbWithAirports();
+    const validAt = Date.UTC(2026, 11, 15, 14, 0) / 1000;
+    const row = {
+      airport: 'ABV',
+      validAt,
+      precipitationMm: 1,
+      showersMm: 0,
+      windKt: 5,
+      gustKt: 8,
+      visibilityM: 9000,
+      weatherCode: 1,
+    };
+    applyWeatherForecasts(db, [
+      { ...row, fetchedAt: 1000 },
+      { ...row, fetchedAt: 5000 },
+    ]);
+    expect(pruneWeatherForecasts(db, 3000)).toBe(1);
+    expect(db.prepare('SELECT fetched_at FROM weather_forecast').all()).toEqual([
+      { fetched_at: 5000 },
+    ]);
   });
 
   it('selects the latest forecast already available at issue time and never future fetches', () => {

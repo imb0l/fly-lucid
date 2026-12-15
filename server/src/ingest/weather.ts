@@ -7,6 +7,8 @@ export const WEATHER_TIMEOUT_MS = 15_000;
 export const DEFAULT_WEATHER_POLL_MS = 15 * 60_000;
 export const MAX_WEATHER_BACKOFF_MS = 60 * 60_000;
 export const WEATHER_USER_AGENT = 'fly-lucid-weather/1.0';
+/** Keep one month of point-in-time weather forecasts for calibration. */
+export const WEATHER_RETENTION_SEC = 30 * 86_400;
 
 export interface WeatherForecastRow {
   airport: string;
@@ -172,6 +174,11 @@ export function applyWeatherForecasts(db: Db, rows: WeatherForecastRow[]): numbe
   return run(rows);
 }
 
+/** Delete weather forecast rows fetched before `beforeTs`; returns rows removed. */
+export function pruneWeatherForecasts(db: Db, beforeTs: number): number {
+  return db.prepare('DELETE FROM weather_forecast WHERE fetched_at < ?').run(beforeTs).changes;
+}
+
 export interface WeatherFeature {
   precipitationMm: number | null;
   showersMm: number | null;
@@ -280,7 +287,8 @@ export async function runWeatherPoller(options: WeatherPollerOptions): Promise<v
     try {
       const rows = await fetchWeatherForecasts(db, { fetchImpl });
       const inserted = applyWeatherForecasts(db, rows);
-      console.log(`weather: fetched ${rows.length} rows, inserted ${inserted}`);
+      const pruned = pruneWeatherForecasts(db, Math.floor(Date.now() / 1000) - WEATHER_RETENTION_SEC);
+      console.log(`weather: fetched ${rows.length} rows, inserted ${inserted}, pruned ${pruned}`);
       failures = 0;
     } catch (error) {
       if (isAborted()) {
