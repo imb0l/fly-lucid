@@ -27,6 +27,7 @@ interface RowState {
 
 const TAIL_LABELS: Record<string, string> = {
   inbound: 'Inbound aircraft',
+  rotation_inbound: 'Inbound from previous leg',
   inbound_other_day: 'Inbound, arrives another day',
   landed_inbound: 'Inbound, already landed',
   not_inbound: 'Aircraft not inbound',

@@ -21,6 +21,8 @@ export const MAX_DAYS_AHEAD = 60;
 const MAX_CANDIDATES = 10;
 /** Aircraft states must be at least this fresh to drive tail adjustment. */
 const STATE_FRESH_SEC = 120;
+/** Sampled history can still prove an airborne rotation inbound for this long. */
+const ROTATION_HISTORY_FRESH_SEC = 600;
 /** Exponential recency half-life (in days) for weighting observed departures. */
 export const RECENCY_HALF_LIFE_DAYS = 12.0;
 /**
@@ -61,7 +63,7 @@ const DAY_SEC = 86_400;
 const WAT_OFFSET_SEC = 3600;
 /** Earth radius in nautical miles. */
 const EARTH_RADIUS_NM = 3440.065;
-export type TailStatus = 'inbound' | 'inbound_other_day' | 'landed_inbound' | 'not_inbound' | 'unknown';
+export type TailStatus = 'inbound' | 'rotation_inbound' | 'inbound_other_day' | 'landed_inbound' | 'not_inbound' | 'unknown';
 
 export interface TailInfo {
   reg: string | null;
@@ -348,6 +350,7 @@ interface StateRow {
   on_ground: number;
   dest: string | null;
   flt: string | null;
+  ts: number;
 }
 
 interface AirportRow {
@@ -636,20 +639,36 @@ function adjustForInboundTail(
   // registration can leave two rows reporting different flight numbers.
   const freshStates = db
     .prepare<{ reg: string; fresh: number }, StateRow>(
-      `SELECT lat, lon, gs_kt, on_ground, dest, flt FROM aircraft_state
+      `SELECT lat, lon, gs_kt, on_ground, dest, flt, ts FROM aircraft_state
         WHERE reg = :reg AND updated_at >= :fresh AND ts >= :fresh
         ORDER BY updated_at DESC, ts DESC`,
     )
     .all({ reg, fresh: freshCutoff });
-  const state = freshStates[0];
+  let state = freshStates[0];
+  let stateFromHistory = false;
+  if (state === undefined) {
+    // Recent sampled history can still prove an aircraft is airborne inbound
+    // even when its current feed row is briefly missing or stale.
+    const historyState = db
+      .prepare<{ reg: string; since: number; now: number }, StateRow>(
+        `SELECT lat, lon, gs_kt, on_ground, dest, flt, ts FROM aircraft_state_history
+          WHERE reg = :reg AND observed_at BETWEEN :since AND :now AND ts BETWEEN :since AND :now
+            AND on_ground = 0 AND dest IS NOT NULL
+          ORDER BY observed_at DESC, id DESC LIMIT 1`,
+      )
+      .get({
+        reg,
+        since: input.nowSec - ROTATION_HISTORY_FRESH_SEC,
+        now: input.nowSec,
+      });
+    if (historyState !== undefined) {
+      state = historyState;
+      stateFromHistory = true;
+    }
+  }
   if (state === undefined) {
     // Missing or stale state cannot rule out a same-day tail swap, so neither
     // the live floor nor the history tail link may use this reg.
-    return { tail: unknownTail(reg), samples, readyFloorMin: null, blocked: true };
-  }
-  // A null flight number says nothing about which flight this aircraft flies;
-  // it is unverified evidence, not permission to floor the prior tail.
-  if (state.flt === null) {
     return { tail: unknownTail(reg), samples, readyFloorMin: null, blocked: true };
   }
   const stateFlts = new Set<string>();
@@ -662,9 +681,22 @@ function adjustForInboundTail(
     // Two fresh hexes disagree about this registration's flight: unresolved.
     return { tail: unknownTail(reg), samples, readyFloorMin: null, blocked: true };
   }
-  // The freshest state must be flying this flight number, which proves the
-  // prior-day assignment is stale.
-  if (state.flt.trim().toUpperCase() !== flightNo.trim().toUpperCase()) {
+  const targetFlight = flightNo.trim().toUpperCase();
+  const currentFlight = state.flt === null ? null : state.flt.trim().toUpperCase();
+  const predecessorInbound =
+    state.on_ground === 0 &&
+    state.dest === input.origin &&
+    state.gs_kt !== null &&
+    state.gs_kt > 0;
+  if (stateFromHistory && !predecessorInbound) {
+    return { tail: unknownTail(reg), samples, readyFloorMin: null, blocked: true };
+  }
+  // A different (or not-yet-updated) flight number is only accepted when the
+  // same aircraft is already airborne toward this origin: the target flight
+  // has not been assigned to it in the feed yet. Other mismatches are swaps.
+  const isRotationPredecessor =
+    (currentFlight === null || currentFlight !== targetFlight) && predecessorInbound;
+  if (currentFlight !== targetFlight && !isRotationPredecessor) {
     return { tail: unknownTail(reg), samples, readyFloorMin: null, blocked: true };
   }
 
@@ -695,7 +727,8 @@ function adjustForInboundTail(
     state.gs_kt > 0
   ) {
     const speedKt = Math.max(state.gs_kt, MIN_GROUND_SPEED_KT);
-    const etaSec = input.nowSec + (distNm / speedKt) * 3600;
+    const etaFromFrame = Math.floor(state.ts + (distNm / speedKt) * 3600);
+    const etaSec = Math.max(input.nowSec, etaFromFrame);
     const readyTs = Math.floor(etaSec + turnaroundMin * 60);
     if (watDateStr(readyTs) !== input.dateWat) {
       return {
@@ -707,7 +740,11 @@ function adjustForInboundTail(
     }
     const readyMin = minuteOfDayWat(readyTs);
     return {
-      tail: { reg, status: 'inbound', adjusted: true },
+      tail: {
+        reg,
+        status: stateFromHistory || currentFlight !== targetFlight ? 'rotation_inbound' : 'inbound',
+        adjusted: true,
+      },
       samples: floorToReady(samples, readyMin),
       readyFloorMin: readyMin,
       blocked: false,
@@ -716,7 +753,7 @@ function adjustForInboundTail(
 
   // Case 2: On the ground at an outstation airport (> 25 nm from origin):
   // must still fly to origin and complete a turnaround before departing.
-  if (state.on_ground === 1 && distNm > 25) {
+  if (!stateFromHistory && state.on_ground === 1 && distNm > 25) {
     const transitSec = (distNm / CRUISE_SPEED_KT) * 3600;
     const readyTs = Math.floor(input.nowSec + transitSec + turnaroundMin * 60);
     if (watDateStr(readyTs) === input.dateWat) {

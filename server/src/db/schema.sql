@@ -26,6 +26,50 @@ CREATE TABLE IF NOT EXISTS aircraft_state (
 
 CREATE INDEX IF NOT EXISTS aircraft_state_reg ON aircraft_state(reg);
 
+-- Sampled aircraft state timeline for rotation replay and stale-state ETA fallback.
+CREATE TABLE IF NOT EXISTS aircraft_state_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  hex TEXT NOT NULL,
+  reg TEXT,
+  flt TEXT,
+  airline TEXT,
+  lat REAL NOT NULL,
+  lon REAL NOT NULL,
+  alt_ft INTEGER,
+  gs_kt INTEGER,
+  hdg INTEGER,
+  on_ground INTEGER NOT NULL,
+  orig TEXT,
+  dest TEXT,
+  ts INTEGER NOT NULL,
+  observed_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS state_history_hex_observed
+  ON aircraft_state_history(hex, observed_at DESC);
+CREATE INDEX IF NOT EXISTS state_history_reg_observed
+  ON aircraft_state_history(reg, observed_at DESC);
+CREATE INDEX IF NOT EXISTS state_history_flt_observed
+  ON aircraft_state_history(flt, observed_at DESC);
+
+-- Point-in-time hourly weather forecasts fetched from Open-Meteo for each airport.
+CREATE TABLE IF NOT EXISTS weather_forecast (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  airport TEXT NOT NULL,
+  fetched_at INTEGER NOT NULL,
+  valid_at INTEGER NOT NULL,
+  precipitation_mm REAL,
+  showers_mm REAL,
+  wind_kt REAL,
+  gust_kt REAL,
+  visibility_m REAL,
+  weather_code INTEGER,
+  UNIQUE(airport, fetched_at, valid_at)
+);
+
+CREATE INDEX IF NOT EXISTS weather_airport_valid
+  ON weather_forecast(airport, valid_at, fetched_at DESC);
+
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   hex TEXT NOT NULL,
@@ -79,7 +123,21 @@ CREATE TABLE IF NOT EXISTS forecast_log (
   feed_stale INTEGER,
   event_max_id INTEGER,
   model_version TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  wx_origin_precip_mm REAL,
+  wx_origin_wind_kt REAL,
+  wx_origin_gust_kt REAL,
+  wx_origin_visibility_m REAL,
+  wx_origin_code INTEGER,
+  wx_origin_valid_at INTEGER,
+  wx_origin_fetched_at INTEGER,
+  wx_dest_precip_mm REAL,
+  wx_dest_wind_kt REAL,
+  wx_dest_gust_kt REAL,
+  wx_dest_visibility_m REAL,
+  wx_dest_code INTEGER,
+  wx_dest_valid_at INTEGER,
+  wx_dest_fetched_at INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS forecast_log_target ON forecast_log(target_date, flt);

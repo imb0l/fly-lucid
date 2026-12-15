@@ -17,6 +17,10 @@ export const MAX_EVENT_GAP_SEC = 300;
 
 /** Aircraft states not refreshed for this long are purged. */
 export const STATE_TTL_SEC = 86_400;
+/** Sampled state history retention for rotation replay and stale-state ETA lookup. */
+export const STATE_HISTORY_TTL_SEC = 7 * 86_400;
+/** Minimum spacing between unchanged state-history samples for one aircraft. */
+export const STATE_HISTORY_SAMPLE_SEC = 60;
 
 /** Maximum age of an open DEP event eligible for late callsign/destination backfill. */
 export const BACKFILL_DEP_WINDOW_SEC = 4 * 3600;
@@ -138,12 +142,63 @@ export function applySnapshot(db: Db, aircraft: Aircraft[], nowSec: number): Sna
   `);
 
   const pruneStates = db.prepare<[number]>('DELETE FROM aircraft_state WHERE updated_at < ?');
+  const pruneHistory = db.prepare<[number]>('DELETE FROM aircraft_state_history WHERE observed_at < ?');
+  const latestHistory = db.prepare<
+    [string],
+    {
+      reg: string | null;
+      flt: string | null;
+      on_ground: number;
+      orig: string | null;
+      dest: string | null;
+      observed_at: number;
+    }
+  >(
+    'SELECT reg, flt, on_ground, orig, dest, observed_at FROM aircraft_state_history WHERE hex = ? ORDER BY observed_at DESC, id DESC LIMIT 1',
+  );
+  const insertHistory = db.prepare(`
+    INSERT INTO aircraft_state_history (
+      hex, reg, flt, airline, lat, lon, alt_ft, gs_kt, hdg,
+      on_ground, orig, dest, ts, observed_at
+    ) VALUES (
+      @hex, @reg, @flt, @airline, @lat, @lon, @altFt, @gsKt, @hdg,
+      @onGround, @orig, @dest, @ts, @observedAt
+    )
+  `);
   const run = db.transaction((snapshot: Aircraft[]): SnapshotResult => {
     let deps = 0;
     let arrs = 0;
 
     for (const cur of snapshot) {
       const prev = selectPrev.get(cur.hex);
+
+      const lastHistory = latestHistory.get(cur.hex);
+      if (
+        lastHistory === undefined ||
+        lastHistory.reg !== cur.reg ||
+        lastHistory.flt !== cur.flt ||
+        lastHistory.on_ground !== (cur.onGround ? 1 : 0) ||
+        lastHistory.orig !== cur.orig ||
+        lastHistory.dest !== cur.dest ||
+        nowSec - lastHistory.observed_at >= STATE_HISTORY_SAMPLE_SEC
+      ) {
+        insertHistory.run({
+          hex: cur.hex,
+          reg: cur.reg,
+          flt: cur.flt,
+          airline: cur.airline,
+          lat: cur.lat,
+          lon: cur.lon,
+          altFt: cur.altFt,
+          gsKt: cur.gsKt,
+          hdg: cur.hdg,
+          onGround: cur.onGround ? 1 : 0,
+          orig: cur.orig,
+          dest: cur.dest,
+          ts: cur.ts,
+          observedAt: nowSec,
+        });
+      }
 
       upsertState.run({
         hex: cur.hex,
@@ -273,6 +328,7 @@ export function applySnapshot(db: Db, aircraft: Aircraft[], nowSec: number): Sna
     }
 
     pruneStates.run(nowSec - STATE_TTL_SEC);
+    pruneHistory.run(nowSec - STATE_HISTORY_TTL_SEC);
 
     return { deps, arrs };
   });

@@ -253,7 +253,7 @@ describe('GET /api/search', () => {
       generatedAt: new Date(NOW_SEC * 1000).toISOString(),
       dataAsOf: new Date((NOW_SEC - 20) * 1000).toISOString(),
       feedStale: false,
-      modelVersion: 'live-v6-2026-12-14',
+      modelVersion: 'live-v7-2026-12-15',
     });
     expect(body.candidates).toEqual([
       {
@@ -454,7 +454,7 @@ describe('GET /api/search forecast audit log', () => {
     // P47001 has only two samples, so it is insufficient and never logged.
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      forecast_key: `${NOW_SEC}|LOS|ABV|2026-05-14|14:00|P47443|live-v6-2026-12-14`,
+      forecast_key: `${NOW_SEC}|LOS|ABV|2026-05-14|14:00|P47443|live-v7-2026-12-15`,
       issued_at: NOW_SEC,
       created_at: NOW_SEC,
       target_ts: watTs('2026-05-14', 14 * 60),
@@ -476,7 +476,40 @@ describe('GET /api/search forecast audit log', () => {
       tail_adjusted: 0,
       feed_stale: 0,
       event_max_id: 7,
-      model_version: 'live-v6-2026-12-14',
+      model_version: 'live-v7-2026-12-15',
+    });
+    await app.close();
+  });
+
+  it('logs point-in-time weather available at issue without using later fetches', async () => {
+    const db = seedDb();
+    seedDepartures(db);
+    const targetTs = watTs('2026-05-14', 14 * 60);
+    const insertWeather = db.prepare(`
+      INSERT INTO weather_forecast (
+        airport, fetched_at, valid_at, precipitation_mm, showers_mm,
+        wind_kt, gust_kt, visibility_m, weather_code
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertWeather.run('LOS', NOW_SEC - 120, targetTs, 1.5, 0.5, 10, 20, 5000, 61);
+    insertWeather.run('LOS', NOW_SEC + 60, targetTs, 9.9, 9.9, 99, 99, 100, 95);
+    insertWeather.run('ABV', NOW_SEC + 60, targetTs, 8.8, 8.8, 88, 88, 100, 95);
+    const app = makeApp(db);
+
+    const response = await app.inject({ method: 'GET', url: SEARCH_URL });
+    expect(response.statusCode).toBe(200);
+    const rows = forecastRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      wx_origin_precip_mm: 1.5,
+      wx_origin_wind_kt: 10,
+      wx_origin_gust_kt: 20,
+      wx_origin_visibility_m: 5000,
+      wx_origin_code: 61,
+      wx_origin_valid_at: targetTs,
+      wx_origin_fetched_at: NOW_SEC - 120,
+      wx_dest_precip_mm: null,
+      wx_dest_fetched_at: null,
     });
     await app.close();
   });

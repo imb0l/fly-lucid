@@ -830,4 +830,57 @@ describe('fresh aircraft_state tail guard', () => {
     expect(candidate.tail).toEqual({ reg: PRIOR_TAIL, status: 'unknown', adjusted: false });
     expect(candidate.p50).toBe(14 * 60 + 40);
   });
+
+  it('treats a different flight number as a rotation predecessor only when airborne to origin', () => {
+    const db = guardDb();
+    db.prepare(`
+      INSERT INTO aircraft_state (
+        hex, reg, flt, lat, lon, gs_kt, on_ground, dest, ts, updated_at
+      ) VALUES (
+        'ROTIN', @reg, 'P47800', 9.0068, 7.2632, 180, 0, 'LOS', @ts, @updatedAt
+      )
+    `).run({ reg: PRIOR_TAIL, ts: NOW_SEC - 60, updatedAt: NOW_SEC - 30 });
+
+    const candidate = onlyCandidate(db);
+    expect(candidate.tail).toEqual({
+      reg: PRIOR_TAIL,
+      status: 'rotation_inbound',
+      adjusted: true,
+    });
+    expect(candidate.p50).toBeGreaterThan(14 * 60 + 40);
+  });
+
+  it('still blocks a different flight number airborne away from the origin', () => {
+    const db = guardDb();
+    db.prepare(`
+      INSERT INTO aircraft_state (
+        hex, reg, flt, lat, lon, gs_kt, on_ground, dest, ts, updated_at
+      ) VALUES (
+        'ROTWRONG', @reg, 'P47800', 9.0068, 7.2632, 180, 0, 'ABV', @ts, @updatedAt
+      )
+    `).run({ reg: PRIOR_TAIL, ts: NOW_SEC - 60, updatedAt: NOW_SEC - 30 });
+
+    const candidate = onlyCandidate(db);
+    expect(candidate.tail).toEqual({ reg: PRIOR_TAIL, status: 'unknown', adjusted: false });
+    expect(candidate.p50).toBe(14 * 60 + 40);
+  });
+
+  it('uses recent sampled history for an airborne rotation when live state is missing', () => {
+    const db = guardDb();
+    db.prepare(`
+      INSERT INTO aircraft_state_history (
+        hex, reg, flt, lat, lon, gs_kt, on_ground, dest, ts, observed_at
+      ) VALUES (
+        'ROTHIST', @reg, 'P47800', 9.0068, 7.2632, 180, 0, 'LOS', @ts, @observed
+      )
+    `).run({ reg: PRIOR_TAIL, ts: NOW_SEC - 300, observed: NOW_SEC - 300 });
+
+    const candidate = onlyCandidate(db);
+    expect(candidate.tail).toEqual({
+      reg: PRIOR_TAIL,
+      status: 'rotation_inbound',
+      adjusted: true,
+    });
+    expect(candidate.p50).toBeGreaterThan(14 * 60 + 40);
+  });
 });

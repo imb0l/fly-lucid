@@ -333,4 +333,20 @@ describe('applySnapshot replay of the saved fixtures', () => {
       }),
     );
   });
+
+  it('samples unchanged aircraft history at most once a minute and prunes old rows', () => {
+    const db = makeDb();
+    applySnapshot(db, [observe({ ts: 5000 })], 5000);
+    applySnapshot(db, [observe({ ts: 5010 })], 5010);
+    expect(db.prepare('SELECT count(*) AS n FROM aircraft_state_history').get()).toEqual({ n: 1 });
+
+    applySnapshot(db, [observe({ ts: 5070 })], 5070);
+    expect(db.prepare('SELECT count(*) AS n FROM aircraft_state_history').get()).toEqual({ n: 2 });
+
+    applySnapshot(db, [observe({ ts: 5080, onGround: false, altFt: 1500 })], 5080);
+    expect(db.prepare('SELECT count(*) AS n FROM aircraft_state_history').get()).toEqual({ n: 3 });
+
+    applySnapshot(db, [], 9500 + 7 * 86_400);
+    expect(db.prepare('SELECT count(*) AS n FROM aircraft_state_history').get()).toEqual({ n: 0 });
+  });
 });

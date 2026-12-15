@@ -27,7 +27,7 @@ function addColumnIfMissing(db: Db, table: string, column: string, type: string)
 }
 
 /** Model version stamped on every `/api/search` audit row. */
-export const FORECAST_MODEL_VERSION = 'live-v6-2026-12-14';
+export const FORECAST_MODEL_VERSION = 'live-v7-2026-12-15';
 
 /** One point-in-time forecast exactly as issued, before any calibration. */
 export interface ForecastLogRow {
@@ -53,6 +53,20 @@ export interface ForecastLogRow {
   feedStale: boolean;
   eventMaxId: number | null;
   createdAt: number;
+  wxOrigin?: ForecastWeatherLog | null;
+  wxDest?: ForecastWeatherLog | null;
+}
+
+/** Point-in-time weather forecast values attached to an issued forecast. */
+export interface ForecastWeatherLog {
+  precipitationMm: number | null;
+  showersMm: number | null;
+  windKt: number | null;
+  gustKt: number | null;
+  visibilityM: number | null;
+  weatherCode: number | null;
+  validAt: number;
+  fetchedAt: number;
 }
 
 export interface ForecastLogger {
@@ -76,8 +90,12 @@ export function createForecastLogger(db: Db): ForecastLogger {
        forecast_key, issued_at, target_ts, target_date, horizon_min, flt,
        airline, origin, dest, at_min, p10, p50, p90, safe_by, n, score,
        tail_reg, tail_status, tail_adjusted, feed_stale, event_max_id,
-       model_version, created_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       model_version, created_at,
+       wx_origin_precip_mm, wx_origin_wind_kt, wx_origin_gust_kt,
+       wx_origin_visibility_m, wx_origin_code, wx_origin_valid_at, wx_origin_fetched_at,
+       wx_dest_precip_mm, wx_dest_wind_kt, wx_dest_gust_kt,
+       wx_dest_visibility_m, wx_dest_code, wx_dest_valid_at, wx_dest_fetched_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
   return {
@@ -85,6 +103,8 @@ export function createForecastLogger(db: Db): ForecastLogger {
       return maxEventId.get()?.id ?? null;
     },
     insert(row: ForecastLogRow): void {
+      const wxOrigin = row.wxOrigin ?? null;
+      const wxDest = row.wxDest ?? null;
       insertRow.run(
         row.forecastKey,
         row.issuedAt,
@@ -109,6 +129,20 @@ export function createForecastLogger(db: Db): ForecastLogger {
         row.eventMaxId,
         FORECAST_MODEL_VERSION,
         row.createdAt,
+        wxOrigin?.precipitationMm ?? null,
+        wxOrigin?.windKt ?? null,
+        wxOrigin?.gustKt ?? null,
+        wxOrigin?.visibilityM ?? null,
+        wxOrigin?.weatherCode ?? null,
+        wxOrigin?.validAt ?? null,
+        wxOrigin?.fetchedAt ?? null,
+        wxDest?.precipitationMm ?? null,
+        wxDest?.windKt ?? null,
+        wxDest?.gustKt ?? null,
+        wxDest?.visibilityM ?? null,
+        wxDest?.weatherCode ?? null,
+        wxDest?.validAt ?? null,
+        wxDest?.fetchedAt ?? null,
       );
     },
   };
@@ -132,6 +166,24 @@ export function openDb(dbPath: string): Db {
   const schemaSql = fs.readFileSync(resolveSchemaPath(), 'utf8');
   db.exec(schemaSql);
   addColumnIfMissing(db, 'events', 'sched_ts', 'INTEGER');
+  for (const [column, type] of [
+    ['wx_origin_precip_mm', 'REAL'],
+    ['wx_origin_wind_kt', 'REAL'],
+    ['wx_origin_gust_kt', 'REAL'],
+    ['wx_origin_visibility_m', 'REAL'],
+    ['wx_origin_code', 'INTEGER'],
+    ['wx_origin_valid_at', 'INTEGER'],
+    ['wx_origin_fetched_at', 'INTEGER'],
+    ['wx_dest_precip_mm', 'REAL'],
+    ['wx_dest_wind_kt', 'REAL'],
+    ['wx_dest_gust_kt', 'REAL'],
+    ['wx_dest_visibility_m', 'REAL'],
+    ['wx_dest_code', 'INTEGER'],
+    ['wx_dest_valid_at', 'INTEGER'],
+    ['wx_dest_fetched_at', 'INTEGER'],
+  ] as const) {
+    addColumnIfMissing(db, 'forecast_log', column, type);
+  }
 
   return db;
 }

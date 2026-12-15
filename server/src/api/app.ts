@@ -23,6 +23,7 @@ import {
   weekdayGroup,
   type TailInfo,
 } from '../model/forecast.js';
+import { readWeatherPair } from '../ingest/weather.js';
 import {
   createQueries,
   type AirportSummary,
@@ -293,6 +294,7 @@ export function buildApp(db: Db, options: BuildAppOptions = {}): FastifyInstance
     const targetTs = dayNumber * DAY_SEC - 3600 + atMin * 60;
     const eventMaxId = forecastLog.eventMaxId();
     const horizonMin = Math.round((targetTs - nowSec) / 60);
+    const weatherPair = readWeatherPair(db, origin, dest, targetTs, nowSec);
     for (const candidate of result.candidates) {
       forecastLog.insert({
         forecastKey: `${nowSec}|${origin}|${dest}|${dateWat}|${at}|${candidate.flightNo}|${FORECAST_MODEL_VERSION}`,
@@ -317,6 +319,8 @@ export function buildApp(db: Db, options: BuildAppOptions = {}): FastifyInstance
         feedStale,
         eventMaxId,
         createdAt: nowSec,
+        wxOrigin: weatherPair.origin,
+        wxDest: weatherPair.dest,
       });
     }
 
