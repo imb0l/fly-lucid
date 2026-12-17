@@ -23,6 +23,11 @@ const MAX_CANDIDATES = 10;
 const STATE_FRESH_SEC = 120;
 /** Sampled history can still prove an airborne rotation inbound for this long. */
 const ROTATION_HISTORY_FRESH_SEC = 600;
+/**
+ * Rotation readiness floors are telemetry-only until a point-in-time replay or
+ * prospective comparison proves they lower MAE without worsening tails.
+ */
+export const ROTATION_P50_ENABLED = false;
 /** Exponential recency half-life (in days) for weighting observed departures. */
 export const RECENCY_HALF_LIFE_DAYS = 12.0;
 /**
@@ -104,6 +109,8 @@ export interface ForecastInput {
   nowSec: number;
   /** True when the live feed is older than `FEED_STALE_SEC`. */
   feedStale: boolean;
+  /** Explicit validation override for rotation readiness floors. */
+  enableRotationFloor?: boolean;
 }
 
 /** Format a timestamp as a WAT calendar date, `YYYY-MM-DD`. */
@@ -698,6 +705,17 @@ function adjustForInboundTail(
     (currentFlight === null || currentFlight !== targetFlight) && predecessorInbound;
   if (currentFlight !== targetFlight && !isRotationPredecessor) {
     return { tail: unknownTail(reg), samples, readyFloorMin: null, blocked: true };
+  }
+  const rotationFloorEnabled = input.enableRotationFloor ?? ROTATION_P50_ENABLED;
+  if ((stateFromHistory || isRotationPredecessor) && !rotationFloorEnabled) {
+    // Keep rotation evidence visible for telemetry and replay, but do not let
+    // an unvalidated ETA floor move user-facing p50/safeBy.
+    return {
+      tail: { reg, status: 'rotation_inbound', adjusted: false },
+      samples,
+      readyFloorMin: null,
+      blocked: true,
+    };
   }
 
   const airport = db

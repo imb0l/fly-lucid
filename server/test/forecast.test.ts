@@ -831,7 +831,7 @@ describe('fresh aircraft_state tail guard', () => {
     expect(candidate.p50).toBe(14 * 60 + 40);
   });
 
-  it('treats a different flight number as a rotation predecessor only when airborne to origin', () => {
+  it('keeps a rotation predecessor telemetry-only by default', () => {
     const db = guardDb();
     db.prepare(`
       INSERT INTO aircraft_state (
@@ -842,6 +842,27 @@ describe('fresh aircraft_state tail guard', () => {
     `).run({ reg: PRIOR_TAIL, ts: NOW_SEC - 60, updatedAt: NOW_SEC - 30 });
 
     const candidate = onlyCandidate(db);
+    expect(candidate.tail).toEqual({
+      reg: PRIOR_TAIL,
+      status: 'rotation_inbound',
+      adjusted: false,
+    });
+    expect(candidate.p50).toBe(14 * 60 + 40);
+  });
+
+  it('applies a rotation floor only when the validation override is enabled', () => {
+    const db = guardDb();
+    db.prepare(`
+      INSERT INTO aircraft_state (
+        hex, reg, flt, lat, lon, gs_kt, on_ground, dest, ts, updated_at
+      ) VALUES (
+        'ROTIN', @reg, 'P47800', 9.0068, 7.2632, 180, 0, 'LOS', @ts, @updatedAt
+      )
+    `).run({ reg: PRIOR_TAIL, ts: NOW_SEC - 60, updatedAt: NOW_SEC - 30 });
+
+    const result = forecast(db, { ...QUERY, enableRotationFloor: true });
+    expect(result.candidates).toHaveLength(1);
+    const candidate = result.candidates[0]!;
     expect(candidate.tail).toEqual({
       reg: PRIOR_TAIL,
       status: 'rotation_inbound',
@@ -875,7 +896,16 @@ describe('fresh aircraft_state tail guard', () => {
       )
     `).run({ reg: PRIOR_TAIL, ts: NOW_SEC - 300, observed: NOW_SEC - 300 });
 
-    const candidate = onlyCandidate(db);
+    const gated = onlyCandidate(db);
+    expect(gated.tail).toEqual({
+      reg: PRIOR_TAIL,
+      status: 'rotation_inbound',
+      adjusted: false,
+    });
+    expect(gated.p50).toBe(14 * 60 + 40);
+
+    const result = forecast(db, { ...QUERY, enableRotationFloor: true });
+    const candidate = result.candidates[0]!;
     expect(candidate.tail).toEqual({
       reg: PRIOR_TAIL,
       status: 'rotation_inbound',
