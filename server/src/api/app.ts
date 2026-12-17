@@ -265,6 +265,10 @@ export function buildApp(db: Db, options: BuildAppOptions = {}): FastifyInstance
       candidates: result.candidates.map((candidate) => {
         const airline = candidate.airline;
         const info = airline === null ? undefined : AIRLINES[airline];
+        const publicTailStatus: TailInfo['status'] =
+          candidate.tail.status === 'rotation_inbound' && !candidate.tail.adjusted
+            ? 'unknown'
+            : candidate.tail.status;
         return {
           flightNo: candidate.flightNo,
           airline,
@@ -278,7 +282,7 @@ export function buildApp(db: Db, options: BuildAppOptions = {}): FastifyInstance
           safeBy: formatWatTime(candidate.safeBy),
           tail: {
             reg: candidate.tail.reg,
-            status: candidate.tail.status,
+            status: publicTailStatus,
             adjusted: candidate.tail.adjusted,
           },
         };

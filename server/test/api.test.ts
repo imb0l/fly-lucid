@@ -481,6 +481,36 @@ describe('GET /api/search forecast audit log', () => {
     await app.close();
   });
 
+  it('keeps gated rotation status internal while exposing unknown publicly', async () => {
+    const db = seedDb();
+    seedDepartures(db);
+    db.prepare(`
+      INSERT INTO aircraft_state (
+        hex, reg, flt, lat, lon, gs_kt, on_ground, dest, ts, updated_at
+      ) VALUES (
+        'ROTAPI', '5N-LATEST', 'P47800', 9.0068, 7.2632, 180, 0, 'LOS', ?, ?
+      )
+    `).run(NOW_SEC - 60, NOW_SEC - 30);
+    const app = makeApp(db);
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/api/search?origin=LOS&dest=ABV&date=2026-05-13&at=14:00',
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().candidates[0].tail).toEqual({
+      reg: '5N-LATEST',
+      status: 'unknown',
+      adjusted: false,
+    });
+    const rows = forecastRows(db);
+    expect(rows[0]).toMatchObject({
+      tail_status: 'rotation_inbound',
+      tail_adjusted: 0,
+    });
+    await app.close();
+  });
+
   it('logs point-in-time weather available at issue without using later fetches', async () => {
     const db = seedDb();
     seedDepartures(db);
