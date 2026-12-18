@@ -1,6 +1,7 @@
 import { openDb } from './db/db.js';
 import { seedAirports } from './db/seed-airports.js';
 import { FEED_URL } from './feed/fr24.js';
+import { fetchOpenSkySnapshot } from './feed/opensky.js';
 import { DEFAULT_POLL_MS, runPoller } from './ingest/poller.js';
 
 const dbPath = process.env.DB_PATH ?? './data/fly.db';
@@ -26,7 +27,13 @@ const db = openDb(dbPath);
 seedAirports(db);
 
 try {
-  await runPoller({ db, feedUrl, pollMs, signal: controller.signal });
+  await runPoller({
+    db,
+    feedUrl,
+    pollMs,
+    signal: controller.signal,
+    fetchBackup: (signal) => fetchOpenSkySnapshot({ signal, fetchImpl: fetch }),
+  });
   db.close();
   process.exit(0);
 } catch (error) {

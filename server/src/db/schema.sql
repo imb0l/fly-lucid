@@ -159,3 +159,12 @@ CREATE TABLE IF NOT EXISTS forecast_outcome (
 );
 
 CREATE INDEX IF NOT EXISTS forecast_outcome_outcome ON forecast_outcome(outcome);
+
+-- Point-in-time scheduled departures harvested from FR24 snapshots.
+CREATE TABLE IF NOT EXISTS scheduled_flights (flt TEXT NOT NULL, orig TEXT NOT NULL, dest TEXT NOT NULL, sched_ts INTEGER NOT NULL, source TEXT, fetched_at INTEGER, PRIMARY KEY (flt, orig, dest, sched_ts));
+CREATE INDEX IF NOT EXISTS scheduled_flights_lookup ON scheduled_flights(flt, orig, dest, sched_ts);
+
+-- Point-in-time TAF advisories with pre-computed aviation impact signals.
+CREATE TABLE IF NOT EXISTS aviation_advisories (id INTEGER PRIMARY KEY AUTOINCREMENT, airport TEXT NOT NULL, icao TEXT NOT NULL, source TEXT NOT NULL CHECK(source IN ('taf')), fetched_at INTEGER NOT NULL, issued_at INTEGER, valid_from INTEGER, valid_to INTEGER, raw_text TEXT NOT NULL, min_visibility_m INTEGER, max_gust_kt INTEGER, has_convective INTEGER NOT NULL DEFAULT 0, has_precip INTEGER NOT NULL DEFAULT 0, UNIQUE(airport, source, fetched_at, valid_from, raw_text));
+CREATE INDEX IF NOT EXISTS aviation_advisories_lookup ON aviation_advisories(airport, valid_from, valid_to, fetched_at DESC);
+CREATE INDEX IF NOT EXISTS aviation_advisories_fetched ON aviation_advisories(fetched_at);
