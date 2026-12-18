@@ -76,7 +76,7 @@ export function estimateScheduleAnchor(
       `SELECT sched_ts FROM scheduled_flights
        WHERE flt = ? AND orig = ? AND dest = ?
          AND sched_ts >= ? AND sched_ts < ?
-         AND (fetched_at IS NULL OR fetched_at <= ?)
+         AND fetched_at IS NOT NULL AND fetched_at <= ?
        ORDER BY ABS(sched_ts - ?) LIMIT 1`,
     )
     .get(

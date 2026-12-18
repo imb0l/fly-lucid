@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import { openDb, type Db } from '../src/db/db.js';
 import {
+  ADAPTIVE_DELAY_ENABLED,
   estimateTightForecast,
   forecast,
   floorToReady,
   minuteOfDayWat,
   percentileNearestRank,
+  ROTATION_MODEL_ENABLED,
   SAFE_BY_DELTA_MIN,
+  SCHEDULE_ANCHOR_ENABLED,
   scoreWindow,
   todayWat,
   weekdayGroup,
@@ -101,7 +104,17 @@ describe('recent origin congestion shift', () => {
       }
       insertDep.run({ hex: `${flt}T`, reg: '5N-CT', flt, airline: 'APO', ts: at(540, 0) });
     }
-    const result = forecast(db, { origin: 'LOS', dest: 'ABV', dateWat: '2026-03-02', atMin: 600, nowSec: at(570, 0), feedStale: true });
+    const result = forecast(db, {
+      origin: 'LOS',
+      dest: 'ABV',
+      dateWat: '2026-03-02',
+      atMin: 600,
+      nowSec: at(570, 0),
+      feedStale: true,
+      enableRotationModel: false,
+      enableScheduleAnchor: false,
+      enableAdaptiveDelay: false,
+    });
     const candidate = result.candidates.find((c) => c.flightNo === 'P47443');
     expect(candidate?.p50).toBe(630);
     expect(candidate?.safeBy).toBe(505);
@@ -677,6 +690,9 @@ describe('fresh aircraft_state tail guard', () => {
     atMin: 14 * 60,
     nowSec: NOW_SEC,
     feedStale: false,
+    enableRotationModel: false,
+    enableScheduleAnchor: false,
+    enableAdaptiveDelay: false,
   };
 
   /**
@@ -912,5 +928,453 @@ describe('fresh aircraft_state tail guard', () => {
       adjusted: true,
     });
     expect(candidate.p50).toBeGreaterThan(14 * 60 + 40);
+  });
+});
+
+describe('phase-one model flags', () => {
+  const TODAY = '2026-03-02'; // Monday, WAT
+  const BASE = watsMidnightUtc(TODAY);
+
+  function seedRouteAirports(db: Db): void {
+    const insertAirport = db.prepare(
+      'INSERT INTO airports (iata, icao, name, lat, lon) VALUES (?, ?, ?, ?, ?)',
+    );
+    insertAirport.run('LOS', 'DNMM', 'Murtala Muhammed International', 6.5774, 3.3212);
+    insertAirport.run('ABV', 'DNAA', 'Nnamdi Azikiwe International', 9.0068, 7.2632);
+  }
+
+  it('shifts p50 from scheduled_flights and prior delays only when schedule anchor is on', () => {
+    const db = openDb(':memory:');
+    seedRouteAirports(db);
+    const nowSec = Date.UTC(2026, 2, 2, 12, 0) / 1000; // 13:00 WAT
+    const insertDep = db.prepare(`
+      INSERT INTO events (hex, reg, flt, airline, kind, airport, dest, ts, sched_ts)
+      VALUES (@hex, @reg, @flt, 'APO', 'DEP', 'LOS', 'ABV', @ts, @schedTs)
+    `);
+    for (let daysBack = 1; daysBack <= 10; daysBack += 1) {
+      const ts = BASE - daysBack * 86_400 + (14 * 60 + 40) * 60;
+      insertDep.run({
+        hex: `SCH${daysBack}`,
+        reg: `5N-S${daysBack}`,
+        flt: 'P47510',
+        ts,
+        schedTs: ts + 10 * 60, // Every prior departure is 10 minutes early.
+      });
+    }
+    db.prepare(
+      'INSERT INTO scheduled_flights (flt, orig, dest, sched_ts, fetched_at) VALUES (?, ?, ?, ?, ?)',
+    ).run('P47510', 'LOS', 'ABV', BASE + 15 * 3600, nowSec - 3600);
+
+    const baselineQuery = {
+      origin: 'LOS',
+      dest: 'ABV',
+      dateWat: TODAY,
+      atMin: 14 * 60,
+      nowSec,
+      feedStale: true,
+      enableRotationModel: false,
+      enableScheduleAnchor: false,
+      enableAdaptiveDelay: false,
+    };
+    const baseline = forecast(db, baselineQuery).candidates[0]!;
+    const withFlag = forecast(db, { ...baselineQuery, enableScheduleAnchor: true }).candidates[0]!;
+
+    expect(baseline.p50).toBe(14 * 60 + 40);
+    expect(baseline.tail).toEqual({ reg: '5N-S1', status: 'unknown', adjusted: false });
+    // 15:00 schedule + (-10m) median delay = 14:50; halfway from 14:40 is +5.
+    expect(withFlag.p50).toBe(14 * 60 + 45);
+    expect(withFlag.p10).toBe(baseline.p10 + 5);
+    expect(withFlag.p90).toBe(baseline.p90 + 5);
+    expect(baseline.baseP50).toBe(14 * 60 + 40);
+    expect(withFlag.baseP50).toBe(baseline.baseP50);
+    expect(withFlag.score).toBe(baseline.score);
+    expect(withFlag.tail).toEqual(baseline.tail);
+  });
+
+  it('applies an event_inbound rotation and tail only when rotation model is on', () => {
+    const db = openDb(':memory:');
+    seedRouteAirports(db);
+    const nowSec = Date.UTC(2026, 2, 2, 12, 0) / 1000; // 13:00 WAT
+    const insertDep = db.prepare(`
+      INSERT INTO events (hex, reg, flt, airline, kind, airport, dest, ts)
+      VALUES (@hex, @reg, @flt, 'APO', 'DEP', @airport, @dest, @ts)
+    `);
+    const insertArr = db.prepare(`
+      INSERT INTO events (hex, reg, flt, airline, kind, airport, dest, ts)
+      VALUES (@hex, @reg, @flt, 'APO', 'ARR', @airport, NULL, @ts)
+    `);
+    for (let daysBack = 1; daysBack <= 10; daysBack += 1) {
+      insertDep.run({
+        hex: `TGT${daysBack}`,
+        reg: daysBack === 1 ? '5N-ROT' : `5N-F${daysBack}`,
+        flt: 'P47600',
+        airport: 'LOS',
+        dest: 'ABV',
+        ts: BASE - daysBack * 86_400 + (14 * 60 + 40) * 60,
+      });
+    }
+    for (let daysBack = 1; daysBack <= 5; daysBack += 1) {
+      insertDep.run({
+        hex: `INB${daysBack}`,
+        reg: '5N-ROT',
+        flt: 'P47601',
+        airport: 'ABV',
+        dest: 'LOS',
+        ts: BASE - daysBack * 86_400 + (9 * 60 + 50) * 60,
+      });
+      insertArr.run({
+        hex: `INB${daysBack}`,
+        reg: '5N-ROT',
+        flt: 'P47601',
+        airport: 'LOS',
+        ts: BASE - daysBack * 86_400 + (11 * 60 + 50) * 60,
+      });
+    }
+    // Today's 10:00 ABV->LOS departure: 10m late against a 09:50 median slot,
+    // with a 120m block and 45m default turnaround -> 12:45 ready floor and +5m shift.
+    insertDep.run({
+      hex: 'TODAYINB',
+      reg: '5N-ROT',
+      flt: 'P47601',
+      airport: 'ABV',
+      dest: 'LOS',
+      ts: BASE + 10 * 3600,
+    });
+
+    const baselineQuery = {
+      origin: 'LOS',
+      dest: 'ABV',
+      dateWat: TODAY,
+      atMin: 14 * 60,
+      nowSec,
+      feedStale: true,
+      enableRotationModel: false,
+      enableScheduleAnchor: false,
+      enableAdaptiveDelay: false,
+    };
+    const baseline = forecast(db, baselineQuery).candidates[0]!;
+    const withFlag = forecast(db, { ...baselineQuery, enableRotationModel: true }).candidates[0]!;
+
+    expect(baseline.tail).toEqual({ reg: '5N-ROT', status: 'unknown', adjusted: false });
+    expect(baseline.p50).toBe(14 * 60 + 40);
+    expect(withFlag.tail).toEqual({
+      reg: '5N-ROT',
+      status: 'rotation_inbound',
+      adjusted: true,
+    });
+    expect(baseline.p10).toBe(13 * 60 + 20);
+    expect(baseline.p90).toBe(16 * 60 + 40);
+    expect(withFlag.baseP50).toBe(baseline.baseP50);
+    expect(withFlag.score).toBe(baseline.score);
+    expect(withFlag.p50).toBe(14 * 60 + 45);
+    expect(withFlag.p10).toBe(baseline.p10 + 5);
+    expect(withFlag.p90).toBe(baseline.p90 + 5);
+    expect(withFlag.p50 - withFlag.p10).toBe(baseline.p50 - baseline.p10);
+    expect(withFlag.p90 - withFlag.p50).toBe(baseline.p90 - baseline.p50);
+  });
+
+  it('maps an event_landed rotation to the landed_inbound tail', () => {
+    const db = openDb(':memory:');
+    seedRouteAirports(db);
+    const nowSec = Date.UTC(2026, 2, 2, 12, 0) / 1000; // 13:00 WAT
+    const insertDep = db.prepare(`
+      INSERT INTO events (hex, reg, flt, airline, kind, airport, dest, ts)
+      VALUES (@hex, @reg, @flt, 'APO', 'DEP', @airport, @dest, @ts)
+    `);
+    const insertArr = db.prepare(`
+      INSERT INTO events (hex, reg, flt, airline, kind, airport, dest, ts)
+      VALUES (@hex, @reg, @flt, 'APO', 'ARR', @airport, NULL, @ts)
+    `);
+    for (let daysBack = 1; daysBack <= 10; daysBack += 1) {
+      insertDep.run({
+        hex: `TGTB${daysBack}`,
+        reg: daysBack === 1 ? '5N-LND' : `5N-H${daysBack}`,
+        flt: 'P47610',
+        airport: 'LOS',
+        dest: 'ABV',
+        ts: BASE - daysBack * 86_400 + (14 * 60 + 40) * 60,
+      });
+    }
+    for (let daysBack = 1; daysBack <= 5; daysBack += 1) {
+      insertArr.run({
+        hex: `PRIORIN${daysBack}`,
+        reg: '5N-INB',
+        flt: 'P47602',
+        airport: 'LOS',
+        ts: BASE - daysBack * 86_400 + (9 * 60 + 50) * 60,
+      });
+    }
+    // Today's inbound arrival at LOS: 10m late against the 09:50 median arrival.
+    insertArr.run({
+      hex: 'TODAYLND',
+      reg: '5N-LND',
+      flt: 'P47602',
+      airport: 'LOS',
+      ts: BASE + 10 * 3600,
+    });
+
+    const baselineQuery = {
+      origin: 'LOS',
+      dest: 'ABV',
+      dateWat: TODAY,
+      atMin: 14 * 60,
+      nowSec,
+      feedStale: true,
+      enableRotationModel: false,
+      enableScheduleAnchor: false,
+      enableAdaptiveDelay: false,
+    };
+    const baseline = forecast(db, baselineQuery).candidates[0]!;
+    const withFlag = forecast(db, { ...baselineQuery, enableRotationModel: true }).candidates[0]!;
+
+    expect(baseline.tail).toEqual({ reg: '5N-LND', status: 'unknown', adjusted: false });
+    expect(baseline.p50).toBe(14 * 60 + 40);
+    expect(withFlag.tail).toEqual({
+      reg: '5N-LND',
+      status: 'landed_inbound',
+      adjusted: true,
+    });
+    expect(baseline.p10).toBe(13 * 60 + 20);
+    expect(baseline.p90).toBe(16 * 60 + 40);
+    expect(withFlag.baseP50).toBe(baseline.baseP50);
+    expect(withFlag.score).toBe(baseline.score);
+    expect(withFlag.p50).toBe(14 * 60 + 45);
+    expect(withFlag.p10).toBe(baseline.p10 + 5);
+    expect(withFlag.p90).toBe(baseline.p90 + 5);
+    expect(withFlag.p50 - withFlag.p10).toBe(baseline.p50 - baseline.p10);
+    expect(withFlag.p90 - withFlag.p50).toBe(baseline.p90 - baseline.p50);
+  });
+
+  it('keeps candidate ranking, baseP50, and score invariant when rotation shifts p50', () => {
+    const db = openDb(':memory:');
+    seedRouteAirports(db);
+    const nowSec = Date.UTC(2026, 2, 2, 12, 0) / 1000; // 13:00 WAT
+    const insertEvent = db.prepare(`
+      INSERT INTO events (hex, reg, flt, airline, kind, airport, dest, ts)
+      VALUES (@hex, @reg, @flt, 'APO', @kind, @airport, @dest, @ts)
+    `);
+    // Two candidates tie on hit score; 14:40 and 14:30 are equidistant from
+    // the 14:35 query time, so the tie breaks on flight number.
+    for (let daysBack = 1; daysBack <= 10; daysBack += 1) {
+      const midnight = BASE - daysBack * 86_400;
+      insertEvent.run({
+        hex: `ROT-A${daysBack}`,
+        reg: daysBack === 1 ? '5N-ROTB' : `5N-RA${daysBack}`,
+        flt: 'P47600',
+        kind: 'DEP',
+        airport: 'LOS',
+        dest: 'ABV',
+        ts: midnight + (14 * 60 + 40) * 60,
+      });
+      insertEvent.run({
+        hex: `ROT-B${daysBack}`,
+        reg: `5N-RB${daysBack}`,
+        flt: 'P47610',
+        kind: 'DEP',
+        airport: 'LOS',
+        dest: 'ABV',
+        ts: midnight + (14 * 60 + 30) * 60,
+      });
+    }
+    // Rotation evidence for P47600 only: today's inbound ABV->LOS departure
+    // implies a 12:45 ready floor and a +5m departure-lateness shift.
+    for (let daysBack = 1; daysBack <= 5; daysBack += 1) {
+      const midnight = BASE - daysBack * 86_400;
+      insertEvent.run({
+        hex: `ROT-INB-DEP${daysBack}`,
+        reg: '5N-ROTB',
+        flt: 'P47601',
+        kind: 'DEP',
+        airport: 'ABV',
+        dest: 'LOS',
+        ts: midnight + (9 * 60 + 50) * 60,
+      });
+      insertEvent.run({
+        hex: `ROT-INB-ARR${daysBack}`,
+        reg: '5N-ROTB',
+        flt: 'P47601',
+        kind: 'ARR',
+        airport: 'LOS',
+        dest: null,
+        ts: midnight + (11 * 60 + 50) * 60,
+      });
+    }
+    insertEvent.run({
+      hex: 'ROT-INB-TODAY',
+      reg: '5N-ROTB',
+      flt: 'P47601',
+      kind: 'DEP',
+      airport: 'ABV',
+      dest: 'LOS',
+      ts: BASE + 10 * 3600,
+    });
+
+    const baselineQuery = {
+      origin: 'LOS',
+      dest: 'ABV',
+      dateWat: TODAY,
+      atMin: 14 * 60 + 35,
+      nowSec,
+      feedStale: true,
+      enableRotationModel: false,
+      enableScheduleAnchor: false,
+      enableAdaptiveDelay: false,
+    };
+    const baseline = forecast(db, baselineQuery);
+    const rotated = forecast(db, { ...baselineQuery, enableRotationModel: true });
+
+    expect(baseline.candidates.map((c) => c.flightNo)).toEqual(['P47600', 'P47610']);
+    expect(rotated.candidates.map((c) => c.flightNo)).toEqual(
+      baseline.candidates.map((c) => c.flightNo),
+    );
+    for (const [index, baseCandidate] of baseline.candidates.entries()) {
+      const rotatedCandidate = rotated.candidates[index]!;
+      expect(rotatedCandidate.baseP50).toBe(baseCandidate.baseP50);
+      expect(rotatedCandidate.score).toBe(baseCandidate.score);
+    }
+    const baseTarget = baseline.candidates[0]!;
+    const rotatedTarget = rotated.candidates[0]!;
+    expect(rotatedTarget.p50).toBe(baseTarget.p50 + 5);
+    expect(rotatedTarget.p10).toBe(baseTarget.p10 + 5);
+    expect(rotatedTarget.p90).toBe(baseTarget.p90 + 5);
+    expect(rotatedTarget.p50 - rotatedTarget.p10).toBe(
+      baseTarget.p50 - baseTarget.p10,
+    );
+    expect(rotatedTarget.p90 - rotatedTarget.p50).toBe(
+      baseTarget.p90 - baseTarget.p50,
+    );
+    expect(rotatedTarget.tail).toEqual({
+      reg: '5N-ROTB',
+      status: 'rotation_inbound',
+      adjusted: true,
+    });
+  });
+
+  it('uses adaptive origin shift only when enabled and preserves fixed behavior otherwise', () => {
+    const db = openDb(':memory:');
+    seedRouteAirports(db);
+    const nowSec = Date.UTC(2026, 2, 2, 14, 0) / 1000; // 15:00 WAT
+    const insertDep = db.prepare(`
+      INSERT INTO events (hex, reg, flt, airline, kind, airport, dest, ts)
+      VALUES (@hex, '5N-A', @flt, 'APO', 'DEP', 'LOS', @dest, @ts)
+    `);
+    for (let daysBack = 1; daysBack <= 10; daysBack += 1) {
+      insertDep.run({
+        hex: `T${daysBack}`,
+        flt: 'P47700',
+        dest: 'ABV',
+        ts: BASE - daysBack * 86_400 + (14 * 60 + 40) * 60,
+      });
+    }
+    // Three recent LOS departures: fixed mean residual is (40+40-20)/3 = 20 -> +10m,
+    // while the adaptive median residual is +40 -> +20m.
+    const congestion = [
+      { flt: 'P47701', offsetMin: 40 },
+      { flt: 'P47702', offsetMin: 40 },
+      { flt: 'P47703', offsetMin: -20 },
+    ];
+    for (const { flt, offsetMin } of congestion) {
+      for (let daysBack = 1; daysBack <= 10; daysBack += 1) {
+        insertDep.run({
+          hex: `${flt}-${daysBack}`,
+          flt,
+          dest: 'ENU',
+          ts: BASE - daysBack * 86_400 + 13 * 3600,
+        });
+      }
+      insertDep.run({
+        hex: `${flt}-today`,
+        flt,
+        dest: 'ENU',
+        ts: BASE + 13 * 3600 + offsetMin * 60,
+      });
+    }
+
+    const query = {
+      origin: 'LOS',
+      dest: 'ABV',
+      dateWat: TODAY,
+      atMin: 14 * 60,
+      nowSec,
+      feedStale: true,
+    };
+    const disabled = forecast(db, { ...query, enableAdaptiveDelay: false }).candidates[0]!;
+    const byDefault = forecast(db, query).candidates[0]!;
+    const adaptive = forecast(db, { ...query, enableAdaptiveDelay: true }).candidates[0]!;
+
+    expect(ADAPTIVE_DELAY_ENABLED).toBe(true);
+    expect(disabled.p50).toBe(14 * 60 + 40 + 10);
+    expect(disabled.p10).toBe(14 * 60 + 40 - 80 + 10);
+    expect(disabled.p90).toBe(14 * 60 + 40 + 120 + 10);
+    expect(disabled.baseP50).toBe(14 * 60 + 40 + 10);
+    expect(byDefault.p50).toBe(14 * 60 + 40 + 20);
+    expect(byDefault.p10).toBe(14 * 60 + 40 - 80 + 20);
+    expect(byDefault.p90).toBe(14 * 60 + 40 + 120 + 20);
+    expect(byDefault.baseP50).toBe(disabled.baseP50);
+    expect(byDefault.score).toBe(disabled.score);
+    expect(byDefault.tail).toEqual(disabled.tail);
+    expect(adaptive).toEqual(byDefault);
+  });
+
+  it('keeps v8 outputs with explicit false and applies enabled defaults when omitted', () => {
+    expect(ROTATION_MODEL_ENABLED).toBe(true);
+    expect(SCHEDULE_ANCHOR_ENABLED).toBe(true);
+    expect(ADAPTIVE_DELAY_ENABLED).toBe(true);
+
+    const db = openDb(':memory:');
+    seedRouteAirports(db);
+    const nowSec = Date.UTC(2026, 2, 2, 12, 0) / 1000; // 13:00 WAT
+    const insertDep = db.prepare(`
+      INSERT INTO events (hex, reg, flt, airline, kind, airport, dest, ts, sched_ts)
+      VALUES (@hex, @reg, 'P47520', 'APO', 'DEP', 'LOS', 'ABV', @ts, @schedTs)
+    `);
+    for (let daysBack = 1; daysBack <= 10; daysBack += 1) {
+      const ts = BASE - daysBack * 86_400 + (14 * 60 + 40) * 60;
+      insertDep.run({
+        hex: `DEF${daysBack}`,
+        reg: `5N-D${daysBack}`,
+        ts,
+        schedTs: ts + 10 * 60,
+      });
+    }
+    db.prepare(
+      'INSERT INTO scheduled_flights (flt, orig, dest, sched_ts, fetched_at) VALUES (?, ?, ?, ?, ?)',
+    ).run('P47520', 'LOS', 'ABV', BASE + 15 * 3600, nowSec - 3600);
+
+    const query = {
+      origin: 'LOS',
+      dest: 'ABV',
+      dateWat: TODAY,
+      atMin: 14 * 60,
+      nowSec,
+      feedStale: true,
+    };
+    const omitted = forecast(db, query);
+    const explicitOff = forecast(db, {
+      ...query,
+      enableRotationModel: false,
+      enableScheduleAnchor: false,
+      enableAdaptiveDelay: false,
+    });
+
+    expect(explicitOff.insufficient).toEqual([]);
+    expect(explicitOff.candidates).toHaveLength(1);
+    const legacy = explicitOff.candidates[0]!;
+    expect(legacy.tail).toEqual({ reg: '5N-D1', status: 'unknown', adjusted: false });
+    expect(legacy.p10).toBe(14 * 60 + 40 - 80);
+    expect(legacy.p50).toBe(14 * 60 + 40);
+    expect(legacy.p90).toBe(14 * 60 + 40 + 120);
+    expect(legacy.baseP50).toBe(14 * 60 + 40);
+
+    expect(omitted.insufficient).toEqual([]);
+    expect(omitted.candidates).toHaveLength(1);
+    const enabled = omitted.candidates[0]!;
+    expect(enabled.tail).toEqual(legacy.tail);
+    // 15:00 scheduled slot with a -10m median delay anchors at 14:50, halfway
+    // from the 14:40 observed slot is +5m.
+    expect(enabled.p10).toBe(14 * 60 + 40 - 80 + 5);
+    expect(enabled.p50).toBe(14 * 60 + 40 + 5);
+    expect(enabled.p90).toBe(14 * 60 + 40 + 120 + 5);
+    expect(enabled.baseP50).toBe(14 * 60 + 40);
   });
 });

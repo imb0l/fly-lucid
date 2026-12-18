@@ -209,6 +209,31 @@ describe('fetchTafAdvisories', () => {
     expect(rows[0]).toMatchObject({ airport: 'LOS', icao: 'DNMM', fetchedAt: 1000 });
   });
 
+  it('filters out invalid ICAO codes from the ids query param', async () => {
+    const db = dbWithAirports();
+    const insert = db.prepare(
+      'INSERT INTO airports (iata, icao, name, lat, lon) VALUES (?, ?, ?, ?, ?)',
+    );
+    insert.run('BNI', 'NG-0004', 'Benin', 6.3174, 5.6208);
+    insert.run('KAD', 'DN57', 'Kaduna', 10.6985, 7.3667);
+    const fetchImpl = vi.fn(async () => new Response('[]', { status: 200 }));
+    await fetchTafAdvisories(db, { fetchImpl, nowSec: 1000 });
+    const url = new URL(String(fetchImpl.mock.calls[0]?.[0]));
+    expect(url.searchParams.get('ids')).toBe('DNAA,DNMM');
+  });
+
+  it('returns [] without fetching when no airport has a valid ICAO', async () => {
+    const db = openDb(':memory:');
+    const insert = db.prepare(
+      'INSERT INTO airports (iata, icao, name, lat, lon) VALUES (?, ?, ?, ?, ?)',
+    );
+    insert.run('BNI', 'NG-0004', 'Benin', 6.3174, 5.6208);
+    const fetchImpl = vi.fn();
+    const rows = await fetchTafAdvisories(db, { fetchImpl, nowSec: 1000 });
+    expect(rows).toEqual([]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('throws on HTTP failure', async () => {
     const db = dbWithAirports();
     const fetchImpl = vi.fn(async () => new Response('nope', { status: 503 }));

@@ -7,6 +7,7 @@ const DAY = '2026-03-10';
 // WAT day start: midnight UTC minus one hour.
 const DAY_START = Date.UTC(2026, 2, 10) / 1000 - 3600;
 const NOW = DAY_START + 30 * 86400; // cutoff long after the target day
+const FETCHED_AT = DAY_START; // deterministic fetch time before NOW
 
 function makeDb(): Db {
   const db = openDb(':memory:');
@@ -18,13 +19,16 @@ interface SchedRow {
   orig: string;
   dest: string;
   sched_ts: number;
+  fetched_at: number | null;
 }
 
 function seedSchedule(db: Db, rows: SchedRow[]): void {
   const insert = db.prepare(
-    'INSERT INTO scheduled_flights (flt, orig, dest, sched_ts) VALUES (?, ?, ?, ?)',
+    'INSERT INTO scheduled_flights (flt, orig, dest, sched_ts, fetched_at) VALUES (?, ?, ?, ?, ?)',
   );
-  for (const r of rows) insert.run(r.flt, r.orig, r.dest, r.sched_ts);
+  for (const r of rows) {
+    insert.run(r.flt, r.orig, r.dest, r.sched_ts, r.fetched_at);
+  }
 }
 
 interface Delay {
@@ -55,9 +59,9 @@ describe('estimateScheduleAnchor', () => {
   it('selects the scheduled flight nearest to atMin within the WAT day', () => {
     const db = makeDb();
     seedSchedule(db, [
-      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 6 * 3600 },
-      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 10 * 3600 + 90 },
-      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 14 * 3600 },
+      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 6 * 3600, fetched_at: FETCHED_AT },
+      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 10 * 3600 + 90, fetched_at: FETCHED_AT },
+      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 14 * 3600, fetched_at: FETCHED_AT },
     ]);
     const res = estimateScheduleAnchor(db, {
       flt: 'P47001',
@@ -75,7 +79,7 @@ describe('estimateScheduleAnchor', () => {
 
   it('computes median, p10, p90 and adjusted p50 from historical delays', () => {
     const db = makeDb();
-    seedSchedule(db, [{ flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 8 * 3600 }]);
+    seedSchedule(db, [{ flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 8 * 3600, fetched_at: FETCHED_AT }]);
     // Delays: 10, 20, 30, 40, 50 -> median 30, p10 10, p90 50.
     seedEvents(db, 'P47001', [
       { at: 5 * 24 * 60 + 8 * 60 + 10, sched: 5 * 24 * 60 + 8 * 60 },
@@ -102,7 +106,7 @@ describe('estimateScheduleAnchor', () => {
 
   it('ignores events at/after the cutoff and null or implausible delays', () => {
     const db = makeDb();
-    seedSchedule(db, [{ flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 8 * 3600 }]);
+    seedSchedule(db, [{ flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 8 * 3600, fetched_at: FETCHED_AT }]);
     seedEvents(db, 'P47001', [
       { at: 9 * 24 * 60 + 8 * 60 + 24 * 60, sched: 9 * 24 * 60 + 8 * 60 }, // in window: +1440, filtered (>720)
       { at: 8 * 24 * 60 + 8 * 60, sched: null }, // NULL sched_ts
@@ -125,6 +129,53 @@ describe('estimateScheduleAnchor', () => {
     expect(res.delayP90Min).toBe(25);
     expect(res.adjustedP50Min).toBe(8 * 60 + 20);
     expect(res.confidence).toBeCloseTo(0.3);
+  });
+
+  it('ignores NULL and future fetched_at rows and selects the nearest eligible flight', () => {
+    const db = makeDb();
+    seedSchedule(db, [
+      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 10 * 3600, fetched_at: null },
+      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 10 * 3600 + 10, fetched_at: NOW + 1 },
+      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 10 * 3600 + 120, fetched_at: FETCHED_AT },
+    ]);
+    const res = estimateScheduleAnchor(db, {
+      flt: 'P47001',
+      origin: 'LOS',
+      dest: 'ABV',
+      dateWat: DAY,
+      atMin: 10 * 60,
+      nowSec: NOW,
+    });
+    expect(res.scheduledTs).toBe(DAY_START + 10 * 3600 + 120);
+    expect(res.scheduledMin).toBe(10 * 60 + 2);
+    expect(res.source).toBe('scheduled_flights');
+  });
+
+  it('returns an all-null result when only NULL or future fetched_at rows exist', () => {
+    const db = makeDb();
+    seedSchedule(db, [
+      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 8 * 3600, fetched_at: null },
+      { flt: 'P47001', orig: 'LOS', dest: 'ABV', sched_ts: DAY_START + 8 * 3600 + 60, fetched_at: NOW + 1 },
+    ]);
+    const res = estimateScheduleAnchor(db, {
+      flt: 'P47001',
+      origin: 'LOS',
+      dest: 'ABV',
+      dateWat: DAY,
+      atMin: 8 * 60,
+      nowSec: NOW,
+    });
+    expect(res).toEqual({
+      scheduledMin: null,
+      scheduledTs: null,
+      delaySamples: 0,
+      delayMedianMin: null,
+      delayP10Min: null,
+      delayP90Min: null,
+      adjustedP50Min: null,
+      confidence: 0,
+      source: null,
+    });
   });
 
   it('returns an all-null result when no scheduled_flights row exists', () => {

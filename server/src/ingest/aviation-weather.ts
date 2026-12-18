@@ -169,7 +169,10 @@ export async function fetchTafAdvisories(
     .prepare<[], { iata: string; icao: string }>(
       'SELECT DISTINCT iata, icao FROM airports WHERE icao IS NOT NULL ORDER BY iata',
     )
-    .all();
+    .all()
+    // The TAF API rejects malformed ids with HTTP 400; airports may still hold
+    // legacy/bogus values (e.g. 'NG-0004', 'DN57'), so keep only valid ICAOs.
+    .filter((airport) => /^[A-Z]{4}$/.test(airport.icao));
   if (airports.length === 0) {
     return [];
   }

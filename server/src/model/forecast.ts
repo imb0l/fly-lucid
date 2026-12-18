@@ -1,4 +1,7 @@
 import type { Db } from '../db/db.js';
+import { estimateAdaptiveDelayShift } from './airport-delay.js';
+import { estimateEventRotation } from './rotation.js';
+import { estimateScheduleAnchor } from './schedule-anchor.js';
 
 /** Observed departure history used for every forecast. */
 export const LOOKBACK_DAYS = 28;
@@ -28,6 +31,10 @@ const ROTATION_HISTORY_FRESH_SEC = 600;
  * prospective comparison proves they lower MAE without worsening tails.
  */
 export const ROTATION_P50_ENABLED = false;
+/** Default-on gates for the phase-one event rotation, schedule anchor, and adaptive delay models. */
+export const ROTATION_MODEL_ENABLED = true;
+export const SCHEDULE_ANCHOR_ENABLED = true;
+export const ADAPTIVE_DELAY_ENABLED = true;
 /** Exponential recency half-life (in days) for weighting observed departures. */
 export const RECENCY_HALF_LIFE_DAYS = 12.0;
 /**
@@ -111,6 +118,12 @@ export interface ForecastInput {
   feedStale: boolean;
   /** Explicit validation override for rotation readiness floors. */
   enableRotationFloor?: boolean;
+  /** Explicit validation override for the event rotation model. */
+  enableRotationModel?: boolean;
+  /** Explicit validation override for the schedule-anchor model. */
+  enableScheduleAnchor?: boolean;
+  /** Explicit validation override for the adaptive origin delay model. */
+  enableAdaptiveDelay?: boolean;
 }
 
 /** Format a timestamp as a WAT calendar date, `YYYY-MM-DD`. */
@@ -1012,8 +1025,9 @@ export function forecast(db: Db, input: ForecastInput): ForecastResult {
   const sinceTs = input.nowSec - LOOKBACK_DAYS * DAY_SEC;
   const group = weekdayGroup(input.dateWat);
   const flights = routeFlights(db, input.origin, input.dest, sinceTs, input.nowSec);
+  const adaptiveDelayEnabled = input.enableAdaptiveDelay ?? ADAPTIVE_DELAY_ENABLED;
   const originRecent = db.prepare("SELECT flt, dest, ts FROM events WHERE kind='DEP' AND airport=:origin AND flt IS NOT NULL AND dest IS NOT NULL AND ts BETWEEN :since AND :until ORDER BY ts DESC LIMIT 30").all({ origin: input.origin, since: input.nowSec - 3 * 3600, until: input.nowSec }) as { flt: string; dest: string; ts: number }[];
-  const originMedianCache = new Map();
+  const originMedianCache = new Map<string, number | null>();
   const originResiduals: number[] = [];
   for (const ev of originRecent) {
     const cacheKey = `${ev.flt}|${ev.dest}`;
@@ -1026,12 +1040,20 @@ export function forecast(db: Db, input: ForecastInput): ForecastResult {
       }
       originMedianCache.set(cacheKey, med);
     }
-    const medVal: number | null = originMedianCache.get(cacheKey);
+    const medVal = originMedianCache.get(cacheKey);
     if (medVal === null || medVal === undefined) continue;
     originResiduals.push(wrapMinutes(minuteOfDayWat(ev.ts) - medVal));
     if (originResiduals.length >= 10) break;
   }
-  const recentOriginShift = originResiduals.length >= 3 ? Math.max(-45, Math.min(45, Math.round(0.5 * (originResiduals.reduce((s, x) => s + x, 0) / originResiduals.length)))) : 0;
+  // The v8 fixed origin shift stays the candidate-selection baseline even
+  // when the adaptive delay model replaces the output shift.
+  const fixedRecentOriginShift = originResiduals.length >= 3 ? Math.max(-45, Math.min(45, Math.round(0.5 * (originResiduals.reduce((s, x) => s + x, 0) / originResiduals.length)))) : 0;
+  const recentOriginShift = adaptiveDelayEnabled
+    ? estimateAdaptiveDelayShift(db, {
+        origin: input.origin,
+        nowSec: input.nowSec,
+      }).shiftMin
+    : fixedRecentOriginShift;
   const candidates: ForecastCandidate[] = [];
   const insufficient: InsufficientFlight[] = [];
 
@@ -1090,17 +1112,81 @@ export function forecast(db: Db, input: ForecastInput): ForecastResult {
             allTimestamps,
             rawMinutes,
           );
-    const effectiveReadyFloorMin = adjusted.readyFloorMin ?? landed?.readyFloorMin ?? null;
-    const stats = estimateTightForecast(
-      landed?.timestamps ?? allTimestamps,
+    let finalTimestamps = landed?.timestamps ?? allTimestamps;
+    let effectiveReadyFloorMin = adjusted.readyFloorMin ?? landed?.readyFloorMin ?? null;
+    let finalTail: TailInfo = landed?.tail ?? adjusted.tail;
+    const baseStats = estimateTightForecast(
+      finalTimestamps,
       effectiveReadyFloorMin,
       input.atMin,
       group,
     );
+    let stats = { ...baseStats };
+    if (
+      (input.enableRotationModel ?? ROTATION_MODEL_ENABLED) &&
+      finalTail.adjusted === false &&
+      (!adjusted.blocked || finalTail.status === 'rotation_inbound')
+    ) {
+      const rotation = estimateEventRotation(db, {
+        origin: input.origin,
+        dest: input.dest,
+        dateWat: input.dateWat,
+        nowSec: input.nowSec,
+        flightNo,
+        priorReg: adjusted.tail.reg ?? dep?.reg ?? null,
+        airline: latestAirline,
+        samples: landed?.timestamps ?? allTimestamps,
+      });
+      if (rotation.evidence.adjusted && rotation.evidence.status !== 'unknown') {
+        finalTimestamps = rotation.timestamps;
+        effectiveReadyFloorMin = rotation.readyFloorMin;
+        const rotStats = estimateTightForecast(
+          finalTimestamps,
+          effectiveReadyFloorMin,
+          input.atMin,
+          group,
+        );
+        const rotationDelta = rotStats.p50 - baseStats.p50;
+        stats = {
+          p10: Math.max(0, Math.min(1439, baseStats.p10 + rotationDelta)),
+          p50: rotStats.p50,
+          p90: Math.max(0, Math.min(1439, baseStats.p90 + rotationDelta)),
+          score: baseStats.score,
+          n: rotStats.n,
+        };
+        finalTail = {
+          reg: rotation.evidence.reg,
+          status:
+            rotation.evidence.status === 'event_inbound'
+              ? 'rotation_inbound'
+              : 'landed_inbound',
+          adjusted: true,
+        };
+      }
+    }
     if (recentOriginShift !== 0) {
       stats.p10 = Math.max(0, Math.min(1439, stats.p10 + recentOriginShift));
       stats.p50 = Math.max(0, Math.min(1439, stats.p50 + recentOriginShift));
       stats.p90 = Math.max(0, Math.min(1439, stats.p90 + recentOriginShift));
+    }
+    if (input.enableScheduleAnchor ?? SCHEDULE_ANCHOR_ENABLED) {
+      const anchor = estimateScheduleAnchor(db, {
+        flt: flightNo,
+        origin: input.origin,
+        dest: input.dest,
+        dateWat: input.dateWat,
+        atMin: input.atMin,
+        nowSec: input.nowSec,
+      });
+      if (anchor.adjustedP50Min !== null && anchor.delaySamples >= 3) {
+        const rawShift = Math.round(0.5 * (anchor.adjustedP50Min - stats.p50));
+        const scheduleShift = Math.max(-90, Math.min(90, rawShift));
+        if (scheduleShift !== 0) {
+          stats.p10 = Math.max(0, Math.min(1439, stats.p10 + scheduleShift));
+          stats.p50 = Math.max(0, Math.min(1439, stats.p50 + scheduleShift));
+          stats.p90 = Math.max(0, Math.min(1439, stats.p90 + scheduleShift));
+        }
+      }
     }
     const kanDisruption = input.origin === 'KAN' || input.dest === 'KAN';
     const baseP10 = kanDisruption
@@ -1113,7 +1199,6 @@ export function forecast(db: Db, input: ForecastInput): ForecastResult {
       0,
       Math.min(1439, baseP10 - safeByDeltaFor(stats.p50)),
     );
-    const finalTail = landed?.tail ?? adjusted.tail;
 
     let p10 = baseP10;
     let p50 = stats.p50;
@@ -1153,16 +1238,21 @@ export function forecast(db: Db, input: ForecastInput): ForecastResult {
       }
     }
 
+    // Ranking uses the v8 base score and p50 (fixed origin shift only) so
+    // feature flags adjust output intervals without changing eligibility.
     candidates.push({
       flightNo,
       airline: latestAirline,
-      score: stats.score,
+      score: baseStats.score,
       n: stats.n,
       p10,
       p50,
       p90,
       safeBy,
-      baseP50: stats.p50,
+      baseP50: Math.max(
+        0,
+        Math.min(1439, baseStats.p50 + fixedRecentOriginShift),
+      ),
       tail: finalTail,
     });
   }
