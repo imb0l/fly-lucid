@@ -1,18 +1,21 @@
 #!/usr/bin/env node
 // Score live snapshot forecasts in an exact prospective window (T, T+24h].
-// Usage: node server/scripts/score-goal-window.mjs --day YYYY-MM-DD[,YYYY-MM-DD] --start ISO [--horizon 60|120|both] [--out path]
+// Usage: node server/scripts/score-goal-window.mjs --day YYYY-MM-DD[,YYYY-MM-DD] --start ISO [--horizon 60|120|both] [--include-lock --lock-label <label>] [--out path]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const ROOT = process.env.FLY_LUCID_ROOT ? path.resolve(process.env.FLY_LUCID_ROOT) : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const argv = process.argv.slice(2);
 const opt = (name, dflt) => { const i = argv.indexOf('--' + name); return i >= 0 && argv[i + 1] ? argv[i + 1] : dflt; };
 const day = opt('day', null);
 const startIso = opt('start', null);
 const days = String(day ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-if (!days.length || days.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d)) || !startIso) { console.error('usage: score-goal-window.mjs --day YYYY-MM-DD[,YYYY-MM-DD] --start ISO [--horizon 60|120|both] [--out path]'); process.exit(2); }
+if (!days.length || days.some((d) => !/^\d{4}-\d{2}-\d{2}$/.test(d)) || !startIso) { console.error('usage: score-goal-window.mjs --day YYYY-MM-DD[,YYYY-MM-DD] --start ISO [--horizon 60|120|both] [--include-lock --lock-label <label>] [--out path]'); process.exit(2); }
 const horizonArg = opt('horizon', '60');
+const includeLock = argv.includes('--include-lock');
+const lockLabel = opt('lock-label', null);
+if (includeLock && (!lockLabel || !/^[a-z0-9-]+$/.test(lockLabel))) { console.error('--include-lock requires --lock-label <label> (a-z, 0-9, hyphen)'); process.exit(2); }
 const startTs = Math.floor(new Date(startIso).getTime() / 1000);
 const endTs = startTs + 86400;
 const dayStartOf = (dstr) => { const [Y, M, D] = dstr.split('-').map(Number); return Date.UTC(Y, M - 1, D) / 1000 - 3600; };
@@ -38,11 +41,11 @@ for (const oneDay of days) {
   }
 }
 const dayStart = dayStartOf(days[0]);
-if (argv.includes('--include-lock')) {
+if (includeLock) {
   for (const oneDay of days) {
     const ds0 = dayStartOf(oneDay);
-    const lockPath = path.join(ROOT, `docs/forecast/live-lock-${oneDay}-v6-preflight.csv`);
-    if (!fs.existsSync(lockPath)) continue;
+    const lockPath = path.join(ROOT, `docs/forecast/live-lock-${oneDay}-${lockLabel}.csv`);
+    if (!fs.existsSync(lockPath)) { console.error(`missing ${lockPath} for --include-lock`); process.exit(1); }
     const [lhead, ...llines] = fs.readFileSync(lockPath, 'utf8').trim().split('\n');
     const lcols = lhead.split(',');
     const lidx = (n) => lcols.indexOf(n);
@@ -57,7 +60,7 @@ if (argv.includes('--include-lock')) {
     }
   }
 }
-const require = createRequire(path.join(ROOT, 'server/package.json'));
+const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');
 const db = new Database(path.join(ROOT, 'server/data/fly.db'), { readonly: true });
 const actuals = db.prepare("SELECT flt, airport AS orig, dest, ts FROM events WHERE kind='DEP' AND flt IS NOT NULL AND dest IS NOT NULL AND ts BETWEEN :lo AND :hi ORDER BY ts ASC").all({ lo: Math.min(...days.map(dayStartOf)) - 86400, hi: Math.max(...days.map(dayStartOf)) + 2 * 86400 });
@@ -95,4 +98,4 @@ const kan = summarize('KAN either end', scored.filter((r) => r.orig === 'KAN' ||
 const outPath = opt('out', path.join(ROOT, `docs/forecast/goal-window-${day}.md`));
 const md = [`# Goal-window score — ${day} (WAT)`, '', `Window: (${startIso}, +24h], scheduled departures only. Horizon: ${horizonArg}.`, `Snapshot rows in window: ${rows.length}; scored with observed actual: ${scored.length}.`, '', '| Subset | n | MAE | Median abs err | Bias | Coverage | Mean width | safeBy-late |', '|---|---:|---:|---:|---:|---:|---:|---:|', `| ${overall.name} | ${overall.n} | ${overall.mae ?? 'n/a'} | ${overall.medianAbs ?? 'n/a'} | ${overall.bias ?? 'n/a'} | ${overall.coveragePct ?? 'n/a'}% | ${overall.meanWidth ?? 'n/a'} | ${overall.safeByLatePct ?? 'n/a'}% (${overall.late ?? 0}) |`, `| ${kan.name} | ${kan.n} | ${kan.mae ?? 'n/a'} | ${kan.medianAbs ?? 'n/a'} | ${kan.bias ?? 'n/a'} | ${kan.coveragePct ?? 'n/a'}% | ${kan.meanWidth ?? 'n/a'} | ${kan.safeByLatePct ?? 'n/a'}% (${kan.late ?? 0}) |`, '', 'Primary verdict horizon: T-60 (criteria evaluated per horizon; T-120 secondary, preflight supplementary for the first 2h). The mixed overall row above blends horizons and is not the verdict.', '', '## By horizon', '', '| Horizon | n | MAE | Bias | Coverage | Mean width | safeBy-late |', '|---|---:|---:|---:|---:|---:|---:|', ...group((r) => r.horizon).map((s) => `| ${s.name === '0' ? 'preflight' : s.name} | ${s.n} | ${s.mae} | ${s.bias} | ${s.coveragePct}% | ${s.meanWidth} | ${s.safeByLatePct}% (${s.late}) |`), '', '## By origin', '', '| Origin | n | MAE | Bias | Coverage | safeBy-late |', '|---|---:|---:|---:|---:|---:|', ...group((r) => r.orig).map((s) => `| ${s.name} | ${s.n} | ${s.mae} | ${s.bias} | ${s.coveragePct}% | ${s.safeByLatePct}% |`), ''].join('\n');
 fs.writeFileSync(outPath, md);
-console.log(JSON.stringify({ day, startIso, endIso: new Date(endTs * 1000).toISOString(), horizonArg, includeLock: argv.includes('--include-lock'), rows: rows.length, scored: scored.length, overall, kan, byHorizon: group((r) => r.horizon), byOrigin: group((r) => r.orig), out: path.relative(ROOT, outPath) }, null, 2));
+console.log(JSON.stringify({ day, startIso, endIso: new Date(endTs * 1000).toISOString(), horizonArg, includeLock, lockLabel: includeLock ? lockLabel : null, rows: rows.length, scored: scored.length, overall, kan, byHorizon: group((r) => r.horizon), byOrigin: group((r) => r.orig), out: path.relative(ROOT, outPath) }, null, 2));
