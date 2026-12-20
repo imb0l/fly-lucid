@@ -143,6 +143,23 @@ export function applySnapshot(db: Db, aircraft: Aircraft[], nowSec: number): Sna
 
   const pruneStates = db.prepare<[number]>('DELETE FROM aircraft_state WHERE updated_at < ?');
   const pruneHistory = db.prepare<[number]>('DELETE FROM aircraft_state_history WHERE observed_at < ?');
+  const unlinkedRecentDeps = db.prepare(`
+    SELECT id, flt, airport, dest, ts FROM events
+    WHERE kind = 'DEP' AND sched_ts IS NULL
+      AND flt IS NOT NULL AND dest IS NOT NULL
+      AND ts >= :since AND ts <= :until
+    ORDER BY ts DESC LIMIT 200
+  `);
+  const lookupScheduledTs = db.prepare(`
+    SELECT sched_ts FROM scheduled_flights
+    WHERE flt = :flt AND orig = :orig AND dest = :dest
+      AND sched_ts BETWEEN :fromTs AND :toTs
+      AND (fetched_at IS NULL OR fetched_at <= :eventTs)
+    ORDER BY ABS(sched_ts - :eventTs) LIMIT 1
+  `);
+  const setEventSchedTs = db.prepare(
+    'UPDATE events SET sched_ts = ? WHERE id = ? AND sched_ts IS NULL',
+  );
   const latestHistory = db.prepare<
     [string],
     {
@@ -325,6 +342,22 @@ export function applySnapshot(db: Db, aircraft: Aircraft[], nowSec: number): Sna
           }).changes;
         }
       }
+    }
+
+    const recentDeps = unlinkedRecentDeps.all({
+      since: nowSec - 2 * 86_400,
+      until: nowSec,
+    }) as Array<{ id: number; flt: string; airport: string; dest: string; ts: number }>;
+    for (const event of recentDeps) {
+      const match = lookupScheduledTs.get({
+        flt: event.flt,
+        orig: event.airport,
+        dest: event.dest,
+        fromTs: event.ts - 12 * 3600,
+        toTs: event.ts + 30 * 60,
+        eventTs: event.ts,
+      }) as { sched_ts: number } | undefined;
+      if (match !== undefined) setEventSchedTs.run(match.sched_ts, event.id);
     }
 
     pruneStates.run(nowSec - STATE_TTL_SEC);

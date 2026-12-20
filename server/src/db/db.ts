@@ -27,7 +27,7 @@ function addColumnIfMissing(db: Db, table: string, column: string, type: string)
 }
 
 /** Model version stamped on every `/api/search` audit row. */
-export const FORECAST_MODEL_VERSION = 'live-v9-2026-12-18';
+export const FORECAST_MODEL_VERSION = 'live-v10-2026-12-21';
 
 /** One point-in-time forecast exactly as issued, before any calibration. */
 export interface ForecastLogRow {

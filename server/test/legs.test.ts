@@ -138,6 +138,33 @@ describe('applySnapshot transitions', () => {
     expect(eventRows(db)).toHaveLength(0);
   });
 
+  it('links new DEP events to a point-in-time scheduled_flights row', () => {
+    const db = makeDb();
+    db.prepare(
+      "INSERT INTO scheduled_flights (flt, orig, dest, sched_ts, source, fetched_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run('P47443', 'LOS', 'ABV', 1050, 'test', 900);
+    applySnapshot(db, [observe({ ts: 1000 })], 1000);
+    const res = applySnapshot(
+      db,
+      [observe({ ts: 1060, onGround: false, altFt: 2000, gsKt: 180 })],
+      1060,
+    );
+    expect(res.deps).toBe(1);
+    expect(db.prepare("SELECT sched_ts FROM events WHERE kind = 'DEP'").get()).toEqual({ sched_ts: 1050 });
+
+    const dbLate = makeDb();
+    dbLate.prepare(
+      "INSERT INTO scheduled_flights (flt, orig, dest, sched_ts, source, fetched_at) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run('P47443', 'LOS', 'ABV', 1050, 'test', 1100);
+    applySnapshot(dbLate, [observe({ ts: 1000 })], 1000);
+    applySnapshot(
+      dbLate,
+      [observe({ ts: 1060, onGround: false, altFt: 2000, gsKt: 180 })],
+      1060,
+    );
+    expect(dbLate.prepare("SELECT sched_ts FROM events WHERE kind = 'DEP'").get()).toEqual({ sched_ts: null });
+  });
+
   it('suppresses duplicate events through the UNIQUE(hex, kind, ts) constraint', () => {
     const db = makeDb();
     applySnapshot(db, [observe({ ts: 1000 })], 1000);

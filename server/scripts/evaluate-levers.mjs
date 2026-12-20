@@ -3,8 +3,15 @@
 // one pass per mode (base | rotation | schedule | adaptive | all). Run
 // `pnpm -C server build` first so dist matches the phase-one flags.
 // Usage: node server/scripts/evaluate-levers.mjs [--db server/data/fly.db]
-//   [--horizon 60] [--at prior|actual|sched] [--from ISO] [--to ISO]
+//   [--horizon 60] [--at prior|actual|sched] [--issue sched|actual]
+//   [--from ISO] [--to ISO]
 //   [--modes base,rotation,schedule,adaptive,all] [--csv path]
+// Default --issue sched matches the live snapshot horizon: issue time is
+// scheduled departure minus horizon. Targets without a linked scheduled_ts
+// are excluded because they cannot be issued at a scheduled horizon without
+// looking past the actual departure. --issue actual is the old diagnostic
+// that looks at data up to horizon before the observed actual; it is leaky
+// on delayed flights.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -19,6 +26,7 @@ const opt = (name, dflt) => {
 
 const HORIZON_MIN = Number(opt('horizon', '60'));
 const AT_MODE = opt('at', 'prior');
+const ISSUE_MODE = opt('issue', 'sched');
 const FROM_ARG = opt('from', null);
 const TO_ARG = opt('to', null);
 const CSV_PATH = opt('csv', null);
@@ -26,10 +34,10 @@ const DB_PATH = opt('db', path.join(ROOT, 'server/data/fly.db'));
 const LOOKBACK_DAYS = 28;
 
 const MODE_FLAGS = {
-  base: {},
-  rotation: { enableRotationModel: true },
-  schedule: { enableScheduleAnchor: true },
-  adaptive: { enableAdaptiveDelay: true },
+  base: { enableRotationModel: false, enableScheduleAnchor: false, enableAdaptiveDelay: false },
+  rotation: { enableRotationModel: true, enableScheduleAnchor: false, enableAdaptiveDelay: false },
+  schedule: { enableRotationModel: false, enableScheduleAnchor: true, enableAdaptiveDelay: false },
+  adaptive: { enableRotationModel: false, enableScheduleAnchor: false, enableAdaptiveDelay: true },
   all: { enableRotationModel: true, enableScheduleAnchor: true, enableAdaptiveDelay: true },
 };
 const modesArg = String(opt('modes', 'base')).split(',').map((s) => s.trim()).filter(Boolean);
@@ -37,9 +45,10 @@ const unknown = modesArg.filter((m) => !(m in MODE_FLAGS));
 if (
   !Number.isFinite(HORIZON_MIN) || HORIZON_MIN <= 0 ||
   !['prior', 'actual', 'sched'].includes(AT_MODE) ||
+  !['sched', 'actual'].includes(ISSUE_MODE) ||
   unknown.length
 ) {
-  console.error('usage: evaluate-levers.mjs [--db path] [--horizon minutes] [--at prior|actual|sched] [--from ISO] [--to ISO] [--modes base,rotation,schedule,adaptive,all] [--csv path]');
+  console.error('usage: evaluate-levers.mjs [--db path] [--horizon minutes] [--at prior|actual|sched] [--issue sched|actual] [--from ISO] [--to ISO] [--modes base,rotation,schedule,adaptive,all] [--csv path]');
   process.exit(2);
 }
 const modes = [...new Set(modesArg)];
@@ -72,6 +81,11 @@ for (const ev of events) {
   const key = `${ev.flt}|${ev.orig}|${ev.dest}|${ev.ts}`;
   if (seen.has(key)) continue;
   seen.add(key);
+  if (ISSUE_MODE === 'sched') {
+    if (ev.sched_ts === null || ev.sched_ts === undefined) continue;
+    const scheduledIssue = ev.sched_ts - HORIZON_MIN * 60;
+    if (scheduledIssue >= ev.ts) continue;
+  }
   targets.push(ev);
 }
 
@@ -117,19 +131,22 @@ const results = modes.map((mode) => {
   let missingCandidates = 0;
   for (const ev of targets) {
     const actualTs = ev.ts;
-    const issue = actualTs - HORIZON_MIN * 60;
+    const hasSched = ev.sched_ts !== null && ev.sched_ts !== undefined;
+    const issue =
+      (ISSUE_MODE === 'sched' && hasSched ? ev.sched_ts : actualTs) -
+      HORIZON_MIN * 60;
     const samples = F.depSamples(db, ev.orig, ev.dest, ev.flt, issue - LOOKBACK_DAYS * 86400, issue, null);
     const actMin = F.minuteOfDayWat(actualTs);
     let atMin = actMin;
     if (AT_MODE === 'prior') {
       atMin = median(samples.map((ts) => F.minuteOfDayWat(ts)).sort((a, b) => a - b)) ?? actMin;
     } else if (AT_MODE === 'sched') {
-      atMin = ev.sched_ts !== null && ev.sched_ts !== undefined ? F.minuteOfDayWat(ev.sched_ts) : actMin;
+      atMin = hasSched ? F.minuteOfDayWat(ev.sched_ts) : actMin;
     }
     const result = F.forecast(db, {
       origin: ev.orig,
       dest: ev.dest,
-      dateWat: F.watDateStr(actualTs),
+      dateWat: ISSUE_MODE === 'sched' && hasSched ? F.watDateStr(ev.sched_ts) : F.watDateStr(actualTs),
       atMin,
       nowSec: issue,
       feedStale: true,
@@ -172,6 +189,7 @@ const results = modes.map((mode) => {
     mode,
     horizon: HORIZON_MIN,
     atMode: AT_MODE,
+    issueMode: ISSUE_MODE,
     from: FROM_ARG,
     to: TO_ARG,
     targets: targets.length,

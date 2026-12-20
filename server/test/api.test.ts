@@ -253,7 +253,7 @@ describe('GET /api/search', () => {
       generatedAt: new Date(NOW_SEC * 1000).toISOString(),
       dataAsOf: new Date((NOW_SEC - 20) * 1000).toISOString(),
       feedStale: false,
-      modelVersion: 'live-v9-2026-12-18',
+      modelVersion: 'live-v10-2026-12-21',
     });
     expect(body.candidates).toEqual([
       {
@@ -454,7 +454,7 @@ describe('GET /api/search forecast audit log', () => {
     // P47001 has only two samples, so it is insufficient and never logged.
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
-      forecast_key: `${NOW_SEC}|LOS|ABV|2026-05-14|14:00|P47443|live-v9-2026-12-18`,
+      forecast_key: `${NOW_SEC}|LOS|ABV|2026-05-14|14:00|P47443|live-v10-2026-12-21`,
       issued_at: NOW_SEC,
       created_at: NOW_SEC,
       target_ts: watTs('2026-05-14', 14 * 60),
@@ -476,7 +476,7 @@ describe('GET /api/search forecast audit log', () => {
       tail_adjusted: 0,
       feed_stale: 0,
       event_max_id: 7,
-      model_version: 'live-v9-2026-12-18',
+      model_version: 'live-v10-2026-12-21',
     });
     await app.close();
   });
