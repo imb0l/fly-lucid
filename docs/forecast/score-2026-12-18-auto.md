@@ -1,0 +1,882 @@
+# Nightly score — 2026-12-18 (WAT)
+
+Forecast outcomes are resolved first; the safe_by section reports early departures with Wilson 95% intervals. Locked boards are also scored separately for departures at or after the supplied prospective cutoff; earlier legs remain retrospective. Unmatched forecasts remain unscored, never invented cancellations.
+
+## safe_by calibration (live `/api/search` audit log)
+
+Matched forecasts with a recorded safe_by: **81**. Early departures: **0** (0.0%; Wilson 95% CI 0.0–4.5%).
+
+| Model version | Matched | Early | Early rate | Wilson 95% CI |
+|---|---|---|---|---|
+| live-v9-2026-12-18 | 81 | 0 | 0.0% | 0.0–4.5% |
+
+## board-2026-12-18-live-lock-v9-preflight.md
+
+Board: `docs/forecast/board-2026-12-18-live-lock-v9-preflight.md`  Poller actuals: `server/data/fly.db`
+
+| Join step | Legs |
+|---|---|
+| Board legs | 191 |
+| Origins with poller data | 10 (ABB, ABV, CBQ, IBA, JOS, KAN, LOS, MIU, QRW, QUO) |
+| Legs with no poller origin data | 2 |
+| Matched (flt\|orig\|dest, one-to-one) | 87 |
+| Matched, no poller row | 104 |
+| Matched, real departure (scored) | 87 |
+| Matched, no real departure (unscored) | 0:  |
+
+## Accuracy (scored legs only)
+
+| Subset | n | MAE vs p50 (min) | Median abs err | Bias | MAE vs schedule | p10–p90 coverage | Mean width |
+|---|---|---|---|---|---|---|---|
+| All | 87 | 44.6 | 17.1 | 16 | 108.0 | 87% | 211 |
+| live-lock | 85 | 44.9 | 15.3 | 16 | 105.4 | 87% | 212 |
+| live-lock-tail | 2 | 34.4 | 48.4 | 14 | 220.5 | 100% | 167 |
+
+## By origin
+
+| Origin | n | MAE vs p50 | Median abs err | MAE vs schedule | Coverage |
+|---|---|---|---|---|---|
+| ABB | 7 | 56.8 | 27.0 | 94.7 | 71% |
+| ABV | 38 | 25.6 | 13.8 | 97.5 | 95% |
+| CBQ | 1 | 19.5 | 19.5 | 27.5 | 100% |
+| IBA | 2 | 34.6 | 38.0 | 95.1 | 100% |
+| JOS | 1 | 1.6 | 1.6 | 19.4 | 100% |
+| KAN | 1 | 166.0 | 166.0 | 138.0 | 100% |
+| LOS | 35 | 62.7 | 17.1 | 130.3 | 80% |
+| MIU | 1 | 6.3 | 6.3 | 88.3 | 100% |
+| QUO | 1 | 55.7 | 55.7 | 8.3 | 100% |
+
+## Matched, no poller row
+
+- 06:30 VK203 ABV-LOS
+- 07:00 R42000 ABV-LOS
+- 07:00 UN519 ABV-LOS
+- 07:00 UN548 ABV-QRW
+- 07:00 UN562 ABV-BNI
+- 07:00 UN587 ABV-PHC
+- 07:30 EE1402 ABV-ENU
+- 08:30 P47121 ABV-LOS
+- 10:20 QI521 ABV-QUO
+- 10:30 P47133 ABV-LOS
+- 10:55 VK324 ABV-PHC
+- 11:10 EE1478 ABV-KAN
+- 11:10 P47172 ABV-BNI
+- 11:25 VM1640 ABV-KAN
+- 11:50 VK650 ABV-QOW
+- 12:00 P47426 ABV-KAN
+- 13:40 UN616 ABV-PHC
+- 13:50 N2124 ABV-LOS
+- 13:50 VK380 ABV-ABB
+- 14:40 VM1641 ABV-LOS
+- 15:00 VM1620 ABV-DKA
+- 15:20 N2111 ABV-YOL
+- 15:20 P47866 ABV-ABB
+- 15:25 N2126 ABV-LOS
+- 16:30 R42010 ABV-KAN
+- 16:30 UN580 ABV-KAN
+- 16:35 UN559 ABV-LOS
+- 16:40 R42024 ABV-SKO
+- 17:00 UN608 ABV-ABB
+- 17:00 UY428 ABV-ILR
+- 17:30 UN516 ABV-PHC
+- 17:35 P47196 ABV-PHC
+- 17:55 VK215 ABV-LOS
+- 18:05 LH594 ABV-PHC
+- 18:20 VM1601 ABV-KAN
+- 18:30 P47443 ABV-LOS
+- 18:50 N2130 ABV-LOS
+- 19:30 Q9303 ABV-LOS
+- 19:30 UN595 ABV-LOS
+- 06:30 P47120 LOS-ABV
+- 06:30 P47190 LOS-PHC
+- 06:45 N2121 LOS-ABV
+- 06:45 P47100 LOS-ENU
+- 06:45 VK200 LOS-ABV
+- 06:50 Q9330 LOS-BNI
+- 06:50 W3720 LOS-ABV
+- 07:00 EE1420 LOS-ABV
+- 07:00 P47124 LOS-ABV
+- 07:00 P47860 LOS-ABB
+- 07:00 QI550 LOS-ABV
+- 07:00 UN504 LOS-ABV
+- 07:00 UN510 LOS-QOW
+- 07:00 VK220 LOS-PHC
+- 07:00 W3740 LOS-PHC
+- 07:15 OF1187 LOS-ILR
+- 07:15 Q99306 LOS-AKR
+- 07:20 EE1400 LOS-ENU
+- 07:30 4U2207 LOS-ABV
+- 07:30 QI512 LOS-QUO
+- 07:30 VK252 LOS-JOS
+- 07:40 VK260 LOS-QOW
+- 07:50 P47210 LOS-QRW
+- 08:00 P47170 LOS-BNI
+- 10:10 UN546 LOS-QRW
+- 10:20 N2119 LOS-ABV
+- 10:20 R42015 LOS-KAN
+- 11:20 QI530 LOS-PHC
+- 12:30 EE1404 LOS-ENU
+- 12:30 P47134 LOS-ABV
+- 13:05 UN518 LOS-ABV
+- 13:55 P47194 LOS-PHC
+- 14:05 VK216 LOS-ABV
+- 14:15 P47214 LOS-QRW
+- 14:20 P47174 LOS-BNI
+- 16:00 VK214 LOS-ABV
+- 16:30 P47130 LOS-ABV
+- 17:00 UN578 LOS-KAN
+- 17:00 UN582 LOS-ENU
+- 17:00 UN614 LOS-PHC
+- 17:00 VM1605 LOS-KAN
+- 17:05 EE1480 LOS-KAN
+- 17:10 W3733 LOS-ABV
+- 17:30 UN594 LOS-ABV
+- 17:40 P47424 LOS-KAN
+- 18:45 P47128 LOS-ABV
+- 19:10 EE1424 LOS-ABV
+- 16:40 QI515 QUO-LOS
+- 15:20 UN607 ABB-ABV
+- 16:50 P47865 ABB-ABV
+- 08:35 UN549 QRW-LOS
+- 12:40 VK253 JOS-LOS
+- 07:00 R42009 KAN-ABV
+- 07:20 VM1604 KAN-LOS
+- 07:30 VM1600 KAN-ABV
+- 12:20 R42013 KAN-ABV
+- 13:00 VM1641 KAN-ABV
+- 13:30 P47425 KAN-ABV
+- 18:05 UN579 KAN-ABV
+- 19:10 UN581 KAN-LOS
+- 19:15 EE1481 KAN-LOS
+- 20:00 P47427 KAN-LOS
+- 16:50 R42021 MIU-ABV
+- 17:05 N2110 YOL-ABV
+- 19:25 P47197 PHC-LOS
+
+## board-2026-12-18-live-lock-v9-preflight.md — prospective >= 15:50 WAT
+
+Prospective subset: scheduled at or after 15:50 WAT.
+
+Board: `docs/forecast/board-2026-12-18-live-lock-v9-preflight.md`  Poller actuals: `server/data/fly.db`
+
+| Join step | Legs |
+|---|---|
+| Board legs | 44 |
+| Origins with poller data | 10 (ABB, ABV, CBQ, IBA, JOS, KAN, LOS, MIU, QRW, QUO) |
+| Legs with no poller origin data | 2 |
+| Matched (flt\|orig\|dest, one-to-one) | 8 |
+| Matched, no poller row | 36 |
+| Matched, real departure (scored) | 8 |
+| Matched, no real departure (unscored) | 0:  |
+
+## Accuracy (scored legs only)
+
+| Subset | n | MAE vs p50 (min) | Median abs err | Bias | MAE vs schedule | p10–p90 coverage | Mean width |
+|---|---|---|---|---|---|---|---|
+| All | 8 | 36.6 | 27.0 | -11 | 64.1 | 88% | 217 |
+| live-lock | 7 | 38.9 | 27.0 | -10 | 65.0 | 86% | 220 |
+| live-lock-tail | 1 | 20.3 | 20.3 | -20 | 57.7 | 100% | 200 |
+
+## By origin
+
+| Origin | n | MAE vs p50 | Median abs err | MAE vs schedule | Coverage |
+|---|---|---|---|---|---|
+| ABB | 2 | 14.0 | 27.0 | 113.5 | 100% |
+| ABV | 1 | 18.6 | 18.6 | 0.5 | 100% |
+| CBQ | 1 | 19.5 | 19.5 | 27.5 | 100% |
+| IBA | 1 | 38.0 | 38.0 | 94.0 | 100% |
+| LOS | 3 | 62.8 | 74.0 | 54.5 | 67% |
+
+## Matched, no poller row
+
+- 16:30 R42010 ABV-KAN
+- 16:30 UN580 ABV-KAN
+- 16:35 UN559 ABV-LOS
+- 16:40 R42024 ABV-SKO
+- 17:00 UN608 ABV-ABB
+- 17:00 UY428 ABV-ILR
+- 17:30 UN516 ABV-PHC
+- 17:35 P47196 ABV-PHC
+- 17:55 VK215 ABV-LOS
+- 18:05 LH594 ABV-PHC
+- 18:20 VM1601 ABV-KAN
+- 18:30 P47443 ABV-LOS
+- 18:50 N2130 ABV-LOS
+- 19:30 Q9303 ABV-LOS
+- 19:30 UN595 ABV-LOS
+- 16:00 VK214 LOS-ABV
+- 16:30 P47130 LOS-ABV
+- 17:00 UN578 LOS-KAN
+- 17:00 UN582 LOS-ENU
+- 17:00 UN614 LOS-PHC
+- 17:00 VM1605 LOS-KAN
+- 17:05 EE1480 LOS-KAN
+- 17:10 W3733 LOS-ABV
+- 17:30 UN594 LOS-ABV
+- 17:40 P47424 LOS-KAN
+- 18:45 P47128 LOS-ABV
+- 19:10 EE1424 LOS-ABV
+- 16:40 QI515 QUO-LOS
+- 16:50 P47865 ABB-ABV
+- 18:05 UN579 KAN-ABV
+- 19:10 UN581 KAN-LOS
+- 19:15 EE1481 KAN-LOS
+- 20:00 P47427 KAN-LOS
+- 16:50 R42021 MIU-ABV
+- 17:05 N2110 YOL-ABV
+- 19:25 P47197 PHC-LOS
+
+## board-2026-12-18-live-T120.md
+
+Board: `docs/forecast/board-2026-12-18-live-T120.md`  Poller actuals: `server/data/fly.db`
+
+| Join step | Legs |
+|---|---|
+| Board legs | 19 |
+| Origins with poller data | 10 (ABB, ABV, CBQ, IBA, JOS, KAN, LOS, MIU, QRW, QUO) |
+| Legs with no poller origin data | 1 |
+| Matched (flt\|orig\|dest, one-to-one) | 2 |
+| Matched, no poller row | 17 |
+| Matched, real departure (scored) | 2 |
+| Matched, no real departure (unscored) | 0:  |
+
+## Accuracy (scored legs only)
+
+| Subset | n | MAE vs p50 (min) | Median abs err | Bias | MAE vs schedule | p10–p90 coverage | Mean width |
+|---|---|---|---|---|---|---|---|
+| All | 2 | 10.3 | 19.5 | -10 | 47.2 | 100% | 229 |
+| live-T120 | 2 | 10.3 | 19.5 | -10 | 47.2 | 100% | 229 |
+
+## By origin
+
+| Origin | n | MAE vs p50 | Median abs err | MAE vs schedule | Coverage |
+|---|---|---|---|---|---|
+| ABB | 1 | 1.0 | 1.0 | 67.0 | 100% |
+| CBQ | 1 | 19.5 | 19.5 | 27.5 | 100% |
+
+## Matched, no poller row
+
+- 17:30 UN516 ABV-PHC
+- 17:35 P47196 ABV-PHC
+- 17:55 VK215 ABV-LOS
+- 18:05 LH594 ABV-PHC
+- 18:20 VM1601 ABV-KAN
+- 18:30 P47443 ABV-LOS
+- 18:50 N2130 ABV-LOS
+- 19:30 Q9303 ABV-LOS
+- 19:30 UN595 ABV-LOS
+- 17:30 UN594 LOS-ABV
+- 17:40 P47424 LOS-KAN
+- 19:10 EE1424 LOS-ABV
+- 18:05 UN579 KAN-ABV
+- 19:10 UN581 KAN-LOS
+- 19:15 EE1481 KAN-LOS
+- 20:00 P47427 KAN-LOS
+- 19:25 P47197 PHC-LOS
+
+## board-2026-12-18-live-T60.md
+
+Board: `docs/forecast/board-2026-12-18-live-T60.md`  Poller actuals: `server/data/fly.db`
+
+| Join step | Legs |
+|---|---|
+| Board legs | 38 |
+| Origins with poller data | 10 (ABB, ABV, CBQ, IBA, JOS, KAN, LOS, MIU, QRW, QUO) |
+| Legs with no poller origin data | 2 |
+| Matched (flt\|orig\|dest, one-to-one) | 5 |
+| Matched, no poller row | 33 |
+| Matched, real departure (scored) | 5 |
+| Matched, no real departure (unscored) | 0:  |
+
+## Accuracy (scored legs only)
+
+| Subset | n | MAE vs p50 (min) | Median abs err | Bias | MAE vs schedule | p10–p90 coverage | Mean width |
+|---|---|---|---|---|---|---|---|
+| All | 5 | 48.1 | 38.0 | -16 | 58.9 | 80% | 211 |
+| live-T60 | 5 | 48.1 | 38.0 | -16 | 58.9 | 80% | 211 |
+
+## By origin
+
+| Origin | n | MAE vs p50 | Median abs err | MAE vs schedule | Coverage |
+|---|---|---|---|---|---|
+| ABB | 1 | 6.0 | 6.0 | 67.0 | 100% |
+| CBQ | 1 | 19.5 | 19.5 | 27.5 | 100% |
+| IBA | 1 | 38.0 | 38.0 | 94.0 | 100% |
+| LOS | 2 | 88.6 | 103.2 | 52.9 | 50% |
+
+## Matched, no poller row
+
+- 16:30 R42010 ABV-KAN
+- 16:30 UN580 ABV-KAN
+- 16:35 UN559 ABV-LOS
+- 16:40 R42024 ABV-SKO
+- 17:00 UN608 ABV-ABB
+- 17:00 UY428 ABV-ILR
+- 17:30 UN516 ABV-PHC
+- 17:35 P47196 ABV-PHC
+- 17:55 VK215 ABV-LOS
+- 18:05 LH594 ABV-PHC
+- 18:20 VM1601 ABV-KAN
+- 18:30 P47443 ABV-LOS
+- 18:50 N2130 ABV-LOS
+- 19:30 Q9303 ABV-LOS
+- 19:30 UN595 ABV-LOS
+- 16:30 P47130 LOS-ABV
+- 17:00 UN578 LOS-KAN
+- 17:00 UN582 LOS-ENU
+- 17:00 UN614 LOS-PHC
+- 17:00 VM1605 LOS-KAN
+- 17:05 EE1480 LOS-KAN
+- 17:10 W3733 LOS-ABV
+- 17:30 UN594 LOS-ABV
+- 17:40 P47424 LOS-KAN
+- 19:10 EE1424 LOS-ABV
+- 16:40 QI515 QUO-LOS
+- 16:50 P47865 ABB-ABV
+- 18:05 UN579 KAN-ABV
+- 19:10 UN581 KAN-LOS
+- 19:15 EE1481 KAN-LOS
+- 16:50 R42021 MIU-ABV
+- 17:05 N2110 YOL-ABV
+- 19:25 P47197 PHC-LOS
+
+## board-2026-12-18-locked-v9.md
+
+Board: `docs/forecast/board-2026-12-18-locked-v9.md`  Poller actuals: `server/data/fly.db`
+
+| Join step | Legs |
+|---|---|
+| Board legs | 467 |
+| Origins with poller data | 10 (ABB, ABV, CBQ, IBA, JOS, KAN, LOS, MIU, QRW, QUO) |
+| Legs with no poller origin data | 118 |
+| Matched (flt\|orig\|dest, one-to-one) | 103 |
+| Matched, no poller row | 364 |
+| Matched, real departure (scored) | 103 |
+| Matched, no real departure (unscored) | 0:  |
+
+## Accuracy (scored legs only)
+
+| Subset | n | MAE vs p50 (min) | Median abs err | Bias | MAE vs schedule | p10–p90 coverage | Mean width |
+|---|---|---|---|---|---|---|---|
+| All | 103 | 64.1 | 38.4 | 55 | 106.6 | 83% | 223 |
+| blend | 92 | 63.2 | 35.2 | 55 | 108.0 | 89% | 235 |
+| delay-prior | 11 | 71.7 | 49.9 | 55 | 94.7 | 36% | 125 |
+
+## By origin
+
+| Origin | n | MAE vs p50 | Median abs err | MAE vs schedule | Coverage |
+|---|---|---|---|---|---|
+| ABB | 8 | 61.2 | 67.0 | 99.0 | 100% |
+| ABV | 44 | 49.8 | 31.9 | 101.0 | 89% |
+| CBQ | 1 | 2.5 | 2.5 | 27.5 | 100% |
+| IBA | 3 | 18.7 | 13.9 | 78.7 | 100% |
+| JOS | 1 | 8.6 | 8.6 | 19.4 | 100% |
+| KAN | 1 | 203.0 | 203.0 | 138.0 | 100% |
+| LOS | 42 | 84.2 | 50.3 | 123.3 | 71% |
+| MIU | 1 | 60.7 | 60.7 | 88.3 | 100% |
+| QRW | 1 | 5.1 | 5.1 | 42.9 | 100% |
+| QUO | 1 | 45.7 | 45.7 | 8.3 | 100% |
+
+## Matched, no poller row
+
+- 05:20 P47156 ABV-QOW
+- 06:30 VK203 ABV-LOS
+- 06:30 W13593 ABV-LOS
+- 07:00 P47656 ABV-QOW
+- 07:00 QI525 ABV-QUO
+- 07:00 QI561 ABV-LOS
+- 07:00 R42000 ABV-LOS
+- 07:00 UN519 ABV-LOS
+- 07:00 UN548 ABV-QRW
+- 07:00 UN562 ABV-BNI
+- 07:00 UN587 ABV-PHC
+- 07:30 EE1402 ABV-ENU
+- 07:30 NA800 ABV-LOS
+- 07:30 NA817 ABV-YOL
+- 07:45 UY421 ABV-YOL
+- 08:00 EE1452 ABV-QOW
+- 08:30 P47121 ABV-LOS
+- 09:00 W13557 ABV-LOS
+- 09:10 UY433 ABV-GMO
+- 09:50 UY425 ABV-KAN
+- 10:10 P47192 ABV-PHC
+- 10:15 Q99342 ABV-IBA
+- 10:20 QI521 ABV-QUO
+- 10:20 UN508 ABV-ABB
+- 10:30 P47133 ABV-LOS
+- 10:50 OF1195 ABV-GMO
+- 10:55 VK324 ABV-PHC
+- 10:55 W13554 ABV-PHC
+- 11:10 EE1478 ABV-KAN
+- 11:10 P47172 ABV-BNI
+- 11:15 W13542 ABV-JOS
+- 11:25 UY441 ABV-SKO
+- 11:25 VM1640 ABV-KAN
+- 11:35 P47442 ABV-GMO
+- 11:50 VK650 ABV-QOW
+- 11:50 W13550 ABV-QOW
+- 12:00 P47426 ABV-KAN
+- 12:40 UN552 ABV-ILR
+- 12:50 W13537 ABV-LOS
+- 13:20 P47235 ABV-IBA
+- 13:20 UN540 ABV-QOW
+- 13:40 QI523 ABV-QUO
+- 13:40 UN616 ABV-PHC
+- 13:45 P47105 ABV-ENU
+- 13:50 N2124 ABV-LOS
+- 13:50 Q99316 ABV-AKR
+- 13:50 VK380 ABV-ABB
+- 14:00 OF1202 ABV-MXJ
+- 14:15 EE1410 ABV-ENU
+- 14:30 4U2206 ABV-LOS
+- 14:30 P47135 ABV-LOS
+- 14:35 VK217 ABV-LOS
+- 14:40 VM1641 ABV-LOS
+- 15:00 VM1620 ABV-DKA
+- 15:20 N2111 ABV-YOL
+- 15:20 P47866 ABV-ABB
+- 15:25 N2126 ABV-LOS
+- 15:30 W13572 ABV-CBQ
+- 15:50 UY409 ABV-LOS
+- 16:00 W13587 ABV-LOS
+- 16:20 OF1184 ABV-ILR
+- 16:20 OF1205 ABV-ILR
+- 16:30 R42010 ABV-KAN
+- 16:30 UN580 ABV-KAN
+- 16:35 UN559 ABV-LOS
+- 16:40 P47127 ABV-LOS
+- 16:40 R42024 ABV-SKO
+- 16:45 UY401 ABV-MIU
+- 17:00 QI529 ABV-QUO
+- 17:00 QI533 ABV-PHC
+- 17:00 QI555 ABV-LOS
+- 17:00 UN608 ABV-ABB
+- 17:00 UY428 ABV-ILR
+- 17:30 UN516 ABV-PHC
+- 17:35 P47196 ABV-PHC
+- 17:55 VK215 ABV-LOS
+- 17:55 W13535 ABV-LOS
+- 17:55 W3736 ABV-LOS
+- 18:00 P47125 ABV-LOS
+- 18:05 LH594 ABV-PHC
+- 18:15 Q99356 ABV-PHC
+- 18:20 UN533 ABV-LOS
+- 18:20 VM1601 ABV-KAN
+- 18:30 P47443 ABV-LOS
+- 18:50 N2130 ABV-LOS
+- 18:55 W3734 ABV-LOS
+- 19:30 Q9303 ABV-LOS
+- 19:30 UN595 ABV-LOS
+- 20:25 UN597 ABV-LOS
+- 20:45 P47129 ABV-LOS
+- 20:50 VK213 ABV-LOS
+- 20:50 W13597 ABV-LOS
+- 00:55 AH5354 LOS-ABV
+- 06:30 P47120 LOS-ABV
+- 06:30 P47190 LOS-PHC
+- 06:45 N2121 LOS-ABV
+- 06:45 P47100 LOS-ENU
+- 06:45 VK200 LOS-ABV
+- 06:45 W13590 LOS-ABV
+- 06:50 Q9330 LOS-BNI
+- 06:50 W3720 LOS-ABV
+- 07:00 EE1420 LOS-ABV
+- 07:00 P47124 LOS-ABV
+- 07:00 P47150 LOS-QOW
+- 07:00 P47860 LOS-ABB
+- 07:00 QI550 LOS-ABV
+- 07:00 UN504 LOS-ABV
+- 07:00 UN506 LOS-ABB
+- 07:00 UN510 LOS-QOW
+- 07:00 UN628 LOS-JOS
+- 07:00 UN634 LOS-JOS
+- 07:00 VK220 LOS-PHC
+- 07:00 W13558 LOS-PHC
+- 07:00 W3740 LOS-PHC
+- 07:15 N2117 LOS-ABV
+- 07:15 OF1185 LOS-ILR
+- 07:15 OF1187 LOS-ILR
+- 07:15 OF1204 LOS-ILR
+- 07:15 Q9306 LOS-AKR
+- 07:15 Q99306 LOS-AKR
+- 07:20 EE1400 LOS-ENU
+- 07:20 VK672 LOS-BNI
+- 07:20 W13598 LOS-BNI
+- 07:30 4U2207 LOS-ABV
+- 07:30 QI512 LOS-QUO
+- 07:30 VK252 LOS-JOS
+- 07:30 W13552 LOS-JOS
+- 07:30 W3620 LOS-BNI
+- 07:40 VK260 LOS-QOW
+- 07:40 W13560 LOS-QOW
+- 07:50 P47210 LOS-QRW
+- 08:00 OF1168 LOS-AKR
+- 08:00 OF1200 LOS-MXJ
+- 08:00 P47170 LOS-BNI
+- 08:00 P47198 LOS-PHC
+- 08:00 W13567 LOS-CBQ
+- 09:30 NA809 LOS-KAN
+- 09:35 P47442 LOS-ABV
+- 10:05 UY413 LOS-KAD
+- 10:10 UN546 LOS-QRW
+- 10:20 N2119 LOS-ABV
+- 10:20 R42015 LOS-KAN
+- 10:30 P47108 LOS-ENU
+- 10:30 W13594 LOS-ABB
+- 10:45 W13570 LOS-BNI
+- 10:55 OF1176 LOS-QRW
+- 10:55 W13536 LOS-ABV
+- 11:10 W13532 LOS-PHC
+- 11:20 QI530 LOS-PHC
+- 11:30 QI514 LOS-QUO
+- 12:20 R42041 LOS-QRW
+- 12:30 EE1404 LOS-ENU
+- 12:30 P47134 LOS-ABV
+- 13:05 UN518 LOS-ABV
+- 13:40 UN570 LOS-BNI
+- 13:45 NA823 LOS-ABV
+- 13:55 P47194 LOS-PHC
+- 13:55 UY410 LOS-ABV
+- 14:00 UN574 LOS-SKO
+- 14:05 VK216 LOS-ABV
+- 14:05 W13586 LOS-ABV
+- 14:15 P47214 LOS-QRW
+- 14:20 P47174 LOS-BNI
+- 14:40 P47126 LOS-ABV
+- 14:40 UN558 LOS-ABV
+- 15:00 QI554 LOS-ABV
+- 15:15 W13546 LOS-PHC
+- 15:40 UN550 LOS-ILR
+- 16:00 VK214 LOS-ABV
+- 16:00 W13534 LOS-ABV
+- 16:10 W3735 LOS-ABV
+- 16:15 4U2205 LOS-ABV
+- 16:30 P47130 LOS-ABV
+- 16:30 Q99322 LOS-PHC
+- 16:30 UN638 LOS-QOW
+- 16:40 Q99304 LOS-ILR
+- 17:00 UN578 LOS-KAN
+- 17:00 UN582 LOS-ENU
+- 17:00 UN614 LOS-PHC
+- 17:00 VM1605 LOS-KAN
+- 17:05 EE1480 LOS-KAN
+- 17:10 N2143 LOS-KAN
+- 17:10 W3733 LOS-ABV
+- 17:25 EE1408 LOS-ENU
+- 17:30 UN594 LOS-ABV
+- 17:40 P47290 LOS-PHC
+- 17:40 P47424 LOS-KAN
+- 17:45 UY412 LOS-KAN
+- 18:00 QI560 LOS-ABV
+- 18:30 UN596 LOS-ABV
+- 18:45 P47128 LOS-ABV
+- 18:55 VK212 LOS-ABV
+- 18:55 W13596 LOS-ABV
+- 19:10 EE1424 LOS-ABV
+- 20:10 UN532 LOS-ABV
+- 08:40 QI520 QUO-ABV
+- 12:00 QI522 QUO-ABV
+- 13:30 QI513 QUO-LOS
+- 15:20 QI528 QUO-ABV
+- 16:40 QI515 QUO-LOS
+- 07:30 P47869 ABB-LOS
+- 08:40 UN507 ABB-ABV
+- 15:20 UN607 ABB-ABV
+- 15:30 W13595 ABB-LOS
+- 16:50 P47865 ABB-ABV
+- 18:40 UN609 ABB-LOS
+- 08:35 UN549 QRW-LOS
+- 09:30 EE1461 QRW-ABV
+- 11:45 UN547 QRW-ABV
+- 12:20 OF1177 QRW-LOS
+- 12:30 P47213 QRW-LOS
+- 12:35 EE1463 QRW-LOS
+- 13:40 R42040 QRW-LOS
+- 15:45 P47217 QRW-LOS
+- 08:50 UN629 JOS-KAN
+- 08:50 UN634 JOS-KAN
+- 09:50 W13545 JOS-ABV
+- 11:30 UN631 JOS-LOS
+- 11:30 UN635 JOS-LOS
+- 12:40 VK253 JOS-LOS
+- 12:40 W13553 JOS-LOS
+- 07:00 R42009 KAN-ABV
+- 07:20 VM1604 KAN-LOS
+- 07:30 VM1600 KAN-ABV
+- 07:45 UY411 KAN-LOS
+- 10:10 UN630 KAN-JOS
+- 10:10 UN635 KAN-JOS
+- 11:20 UY426 KAN-ABV
+- 11:30 NA808 KAN-LOS
+- 12:20 R42013 KAN-ABV
+- 12:40 EE1477 KAN-ABV
+- 13:00 VM1641 KAN-ABV
+- 13:30 P47425 KAN-ABV
+- 18:05 UN579 KAN-ABV
+- 19:10 N2144 KAN-LOS
+- 19:10 UN581 KAN-LOS
+- 19:15 EE1481 KAN-LOS
+- 20:00 P47427 KAN-LOS
+- 11:50 Q99343 IBA-ABV
+- 14:50 P47236 IBA-ABV
+- 07:45 UY400 MIU-ABV
+- 16:50 R42021 MIU-ABV
+- 09:55 VK610 CBQ-ABV
+- 09:55 W13569 CBQ-ABV
+- 10:40 N2176 CBQ-ABV
+- 17:25 W13568 CBQ-LOS
+- 07:00 EE1415 ENU-LOS
+- 07:20 P47169 QOW-LOS
+- 07:30 P47155 QOW-ABV
+- 07:30 UY427 ILR-ABV
+- 08:15 Q9313 BNI-ABV
+- 08:20 P47191 PHC-ABV
+- 08:25 W3761 PHC-ABV
+- 08:30 Q9315 AKR-ABV
+- 08:30 Q99315 AKR-ABV
+- 08:35 OF1181 ILR-ABV
+- 08:35 OF1185 ILR-ABV
+- 08:35 OF1204 ILR-ABV
+- 08:35 P47101 ENU-ABV
+- 08:40 7W586 PHC-ABV
+- 08:40 P47655 QOW-ABV
+- 08:40 UN529 PHC-LOS
+- 08:40 UN563 BNI-LOS
+- 08:40 W3741 PHC-LOS
+- 08:45 UN501 ENU-ABV
+- 08:45 UN511 QOW-ABV
+- 08:50 P47151 QOW-ABV
+- 08:50 VK221 PHC-LOS
+- 08:50 VK673 BNI-LOS
+- 08:50 W13559 PHC-LOS
+- 08:50 W13599 BNI-LOS
+- 08:50 W3621 BNI-LOS
+- 09:00 EE1401 ENU-ABV
+- 09:10 EE1403 ENU-LOS
+- 09:15 NA818 YOL-ABV
+- 09:20 OF1169 AKR-LOS
+- 09:30 EE1451 QOW-ABV
+- 09:30 OF1203 MXJ-ABV
+- 09:30 P47171 BNI-ABV
+- 09:30 VK261 QOW-LOS
+- 09:30 W13561 QOW-LOS
+- 09:35 UY422 YOL-ABV
+- 09:40 P47199 PHC-LOS
+- 10:10 N2382 PHC-ABV
+- 10:20 R42037 BCU-ABV
+- 10:30 R42033 KAD-LOS
+- 10:30 UY434 GMO-ABV
+- 11:30 OF1199 AKR-ABV
+- 11:45 P47103 ENU-LOS
+- 12:00 P47193 PHC-LOS
+- 12:00 UN561 BNI-ABV
+- 12:00 UN586 PHC-ABV
+- 12:00 UY414 KAD-LOS
+- 12:10 OF1196 GMO-ABV
+- 12:10 P47106 ENU-ABV
+- 12:15 EE1475 BNI-LOS
+- 12:15 UN503 ENU-LOS
+- 12:15 UN513 QOW-LOS
+- 12:25 VK671 BNI-LOS
+- 12:25 W13571 BNI-LOS
+- 12:30 P47153 QOW-LOS
+- 12:40 P47173 BNI-LOS
+- 12:45 VK223 PHC-LOS
+- 12:45 VK321 PHC-ABV
+- 12:45 W13566 PHC-ABV
+- 13:00 QI531 PHC-LOS
+- 13:10 UY416 SKO-LOS
+- 13:15 P47443 GMO-ABV
+- 13:20 UY442 SKO-ABV
+- 13:25 W13533 PHC-LOS
+- 13:30 P47161 QOW-ABV
+- 13:40 VK651 QOW-ABV
+- 13:40 W13551 QOW-ABV
+- 13:45 N2212 SKO-ABV
+- 14:10 EE1405 ENU-ABV
+- 14:10 EE1407 ENU-LOS
+- 14:10 UN553 ILR-LOS
+- 14:35 P47109 ENU-LOS
+- 14:40 OF1188 ILR-LOS
+- 14:55 Q9307 AKR-LOS
+- 14:55 UN539 QOW-ABV
+- 14:55 UN641 QOW-LOS
+- 15:00 OF1201 MXJ-LOS
+- 15:00 W3743 PHC-LOS
+- 15:15 P47253 QOW-LOS
+- 15:15 Q99307 AKR-LOS
+- 15:20 UN573 BNI-LOS
+- 15:20 UN585 ENU-LOS
+- 15:20 UN617 PHC-LOS
+- 15:25 EE1453 QOW-LOS
+- 15:30 Q9331 BNI-LOS
+- 15:30 W3745 PHC-LOS
+- 15:45 EE1411 ENU-LOS
+- 15:45 P47195 PHC-ABV
+- 15:45 UN515 PHC-ABV
+- 15:45 UN541 QOW-LOS
+- 15:55 EE1439 PHC-LOS
+- 15:55 P47157 QOW-LOS
+- 16:00 P47107 ENU-LOS
+- 16:00 P47177 BNI-LOS
+- 16:00 UN577 SKO-LOS
+- 16:15 Q99357 PHC-ABV
+- 16:40 VM1621 DKA-ABV
+- 17:05 N2110 YOL-ABV
+- 17:05 VK227 PHC-LOS
+- 17:05 VK263 QOW-LOS
+- 17:05 W13547 PHC-LOS
+- 17:10 P47163 QOW-LOS
+- 17:10 UN551 ILR-ABV
+- 17:40 OF1184 ILR-LOS
+- 17:40 OF1205 ILR-LOS
+- 18:00 Q99305 ILR-LOS
+- 18:20 R42025 SKO-ABV
+- 18:30 Q99323 PHC-LOS
+- 18:35 QR1432 PHC-ABV
+- 18:40 QI532 PHC-ABV
+- 18:40 UN583 ENU-ABV
+- 18:40 UN615 PHC-ABV
+- 18:55 EE1409 ENU-ABV
+- 19:00 Q9323 PHC-LOS
+- 19:15 UN517 PHC-LOS
+- 19:25 P47197 PHC-LOS
+- 19:30 P47293 PHC-LOS
+- 20:45 LH595 PHC-ABV
+
+## board-2026-12-18-locked-v9.md — prospective >= 15:50 WAT
+
+Prospective subset: scheduled at or after 15:50 WAT.
+
+Board: `docs/forecast/board-2026-12-18-locked-v9.md`  Poller actuals: `server/data/fly.db`
+
+| Join step | Legs |
+|---|---|
+| Board legs | 109 |
+| Origins with poller data | 10 (ABB, ABV, CBQ, IBA, JOS, KAN, LOS, MIU, QRW, QUO) |
+| Legs with no poller origin data | 28 |
+| Matched (flt\|orig\|dest, one-to-one) | 10 |
+| Matched, no poller row | 99 |
+| Matched, real departure (scored) | 10 |
+| Matched, no real departure (unscored) | 0:  |
+
+## Accuracy (scored legs only)
+
+| Subset | n | MAE vs p50 (min) | Median abs err | Bias | MAE vs schedule | p10–p90 coverage | Mean width |
+|---|---|---|---|---|---|---|---|
+| All | 10 | 31.1 | 31.6 | 4 | 53.4 | 90% | 211 |
+| blend | 8 | 32.6 | 31.6 | 12 | 64.1 | 100% | 242 |
+| delay-prior | 2 | 25.1 | 36.0 | -25 | 10.6 | 50% | 91 |
+
+## By origin
+
+| Origin | n | MAE vs p50 | Median abs err | MAE vs schedule | Coverage |
+|---|---|---|---|---|---|
+| ABB | 2 | 45.5 | 67.0 | 113.5 | 100% |
+| ABV | 2 | 22.8 | 31.6 | 4.3 | 100% |
+| CBQ | 1 | 2.5 | 2.5 | 27.5 | 100% |
+| IBA | 1 | 3.0 | 3.0 | 94.0 | 100% |
+| LOS | 4 | 42.2 | 50.1 | 44.1 | 75% |
+
+## Matched, no poller row
+
+- 15:50 UY409 ABV-LOS
+- 16:00 W13587 ABV-LOS
+- 16:20 OF1184 ABV-ILR
+- 16:20 OF1205 ABV-ILR
+- 16:30 R42010 ABV-KAN
+- 16:30 UN580 ABV-KAN
+- 16:35 UN559 ABV-LOS
+- 16:40 P47127 ABV-LOS
+- 16:40 R42024 ABV-SKO
+- 16:45 UY401 ABV-MIU
+- 17:00 QI529 ABV-QUO
+- 17:00 QI533 ABV-PHC
+- 17:00 QI555 ABV-LOS
+- 17:00 UN608 ABV-ABB
+- 17:00 UY428 ABV-ILR
+- 17:30 UN516 ABV-PHC
+- 17:35 P47196 ABV-PHC
+- 17:55 VK215 ABV-LOS
+- 17:55 W13535 ABV-LOS
+- 17:55 W3736 ABV-LOS
+- 18:00 P47125 ABV-LOS
+- 18:05 LH594 ABV-PHC
+- 18:15 Q99356 ABV-PHC
+- 18:20 UN533 ABV-LOS
+- 18:20 VM1601 ABV-KAN
+- 18:30 P47443 ABV-LOS
+- 18:50 N2130 ABV-LOS
+- 18:55 W3734 ABV-LOS
+- 19:30 Q9303 ABV-LOS
+- 19:30 UN595 ABV-LOS
+- 20:25 UN597 ABV-LOS
+- 20:45 P47129 ABV-LOS
+- 20:50 VK213 ABV-LOS
+- 20:50 W13597 ABV-LOS
+- 16:00 VK214 LOS-ABV
+- 16:00 W13534 LOS-ABV
+- 16:10 W3735 LOS-ABV
+- 16:15 4U2205 LOS-ABV
+- 16:30 P47130 LOS-ABV
+- 16:30 Q99322 LOS-PHC
+- 16:30 UN638 LOS-QOW
+- 16:40 Q99304 LOS-ILR
+- 17:00 UN578 LOS-KAN
+- 17:00 UN582 LOS-ENU
+- 17:00 UN614 LOS-PHC
+- 17:00 VM1605 LOS-KAN
+- 17:05 EE1480 LOS-KAN
+- 17:10 N2143 LOS-KAN
+- 17:10 W3733 LOS-ABV
+- 17:25 EE1408 LOS-ENU
+- 17:30 UN594 LOS-ABV
+- 17:40 P47290 LOS-PHC
+- 17:40 P47424 LOS-KAN
+- 17:45 UY412 LOS-KAN
+- 18:00 QI560 LOS-ABV
+- 18:30 UN596 LOS-ABV
+- 18:45 P47128 LOS-ABV
+- 18:55 VK212 LOS-ABV
+- 18:55 W13596 LOS-ABV
+- 19:10 EE1424 LOS-ABV
+- 20:10 UN532 LOS-ABV
+- 16:40 QI515 QUO-LOS
+- 16:50 P47865 ABB-ABV
+- 18:40 UN609 ABB-LOS
+- 18:05 UN579 KAN-ABV
+- 19:10 N2144 KAN-LOS
+- 19:10 UN581 KAN-LOS
+- 19:15 EE1481 KAN-LOS
+- 20:00 P47427 KAN-LOS
+- 16:50 R42021 MIU-ABV
+- 17:25 W13568 CBQ-LOS
+- 15:55 EE1439 PHC-LOS
+- 15:55 P47157 QOW-LOS
+- 16:00 P47107 ENU-LOS
+- 16:00 P47177 BNI-LOS
+- 16:00 UN577 SKO-LOS
+- 16:15 Q99357 PHC-ABV
+- 16:40 VM1621 DKA-ABV
+- 17:05 N2110 YOL-ABV
+- 17:05 VK227 PHC-LOS
+- 17:05 VK263 QOW-LOS
+- 17:05 W13547 PHC-LOS
+- 17:10 P47163 QOW-LOS
+- 17:10 UN551 ILR-ABV
+- 17:40 OF1184 ILR-LOS
+- 17:40 OF1205 ILR-LOS
+- 18:00 Q99305 ILR-LOS
+- 18:20 R42025 SKO-ABV
+- 18:30 Q99323 PHC-LOS
+- 18:35 QR1432 PHC-ABV
+- 18:40 QI532 PHC-ABV
+- 18:40 UN583 ENU-ABV
+- 18:40 UN615 PHC-ABV
+- 18:55 EE1409 ENU-ABV
+- 19:00 Q9323 PHC-LOS
+- 19:15 UN517 PHC-LOS
+- 19:25 P47197 PHC-LOS
+- 19:30 P47293 PHC-LOS
+- 20:45 LH595 PHC-ABV
+
