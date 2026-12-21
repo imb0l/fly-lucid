@@ -16,6 +16,10 @@ const horizonArg = opt('horizon', '60');
 const includeLock = argv.includes('--include-lock');
 const lockLabel = opt('lock-label', null);
 if (includeLock && (!lockLabel || !/^[a-z0-9-]+$/.test(lockLabel))) { console.error('--include-lock requires --lock-label <label> (a-z, 0-9, hyphen)'); process.exit(2); }
+const validityGate = !argv.includes('--no-validity-gate');
+const boardLabel = opt('board-label', null) ?? (includeLock && lockLabel ? lockLabel.replace(/-preflight$/, '') : null);
+const snapshotKeys = new Set();
+const earlySnapshots = [];
 const startTs = Math.floor(new Date(startIso).getTime() / 1000);
 const endTs = startTs + 86400;
 const dayStartOf = (dstr) => { const [Y, M, D] = dstr.split('-').map(Number); return Date.UTC(Y, M - 1, D) / 1000 - 3600; };
@@ -32,12 +36,15 @@ for (const oneDay of days) {
     if (!line.trim()) continue;
     const c = line.split(',');
     const horizon = Number(c[idx('horizon_min')]);
-    if (horizonArg !== 'both' && horizon !== Number(horizonArg)) continue;
-    if (c[idx('status')] !== 'candidate') continue;
     const schedMin = toMin(c[idx('sched_wat')]);
     const schedTs = ds0 + schedMin * 60;
     if (!(schedTs > startTs) || schedTs > endTs) continue;
-    rows.push({ horizon, day: oneDay, dayStart: ds0, capturedAt: Number(c[idx('captured_at_ts')]), schedMin, schedTs, flt: c[idx('flt')], orig: c[idx('orig')], dest: c[idx('dest')], carrier: c[idx('carrier')], p50: toMin(c[idx('p50')]), p10: toMin(c[idx('p10')]), p90: toMin(c[idx('p90')]), safeBy: toMin(c[idx('safe_by')]), n: Number(c[idx('n')]), modelVersion: c[idx('model_version')] });
+    snapshotKeys.add(`${horizon}|${c[idx('flt')]}|${c[idx('orig')]}|${c[idx('dest')]}|${c[idx('sched_wat')]}`);
+    const capturedAt = Number(c[idx('captured_at_ts')]);
+    if (capturedAt < startTs) earlySnapshots.push({ day: oneDay, horizon, sched: c[idx('sched_wat')], flt: c[idx('flt')], capturedAt });
+    if (horizonArg !== 'both' && horizon !== Number(horizonArg)) continue;
+    if (c[idx('status')] !== 'candidate') continue;
+    rows.push({ horizon, day: oneDay, dayStart: ds0, capturedAt, schedMin, schedTs, flt: c[idx('flt')], orig: c[idx('orig')], dest: c[idx('dest')], carrier: c[idx('carrier')], p50: toMin(c[idx('p50')]), p10: toMin(c[idx('p10')]), p90: toMin(c[idx('p90')]), safeBy: toMin(c[idx('safe_by')]), n: Number(c[idx('n')]), modelVersion: c[idx('model_version')] });
   }
 }
 const dayStart = dayStartOf(days[0]);
@@ -64,7 +71,65 @@ const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');
 const db = new Database(path.join(ROOT, 'server/data/fly.db'), { readonly: true });
 const actuals = db.prepare("SELECT flt, airport AS orig, dest, ts FROM events WHERE kind='DEP' AND flt IS NOT NULL AND dest IS NOT NULL AND ts BETWEEN :lo AND :hi ORDER BY ts ASC").all({ lo: Math.min(...days.map(dayStartOf)) - 86400, hi: Math.max(...days.map(dayStartOf)) + 2 * 86400 });
+const pollRows = validityGate ? db.prepare("SELECT ts FROM poll_log WHERE ts BETWEEN :lo AND :hi ORDER BY ts ASC").all({ lo: startTs, hi: endTs }) : [];
 db.close();
+const pollValidity = { count: pollRows.length, gapCount: 0, maxGapSec: 0, gaps: [] };
+if (validityGate) {
+  const gaps = [];
+  let prev = startTs;
+  for (const r of pollRows) {
+    if (r.ts - prev > 300) gaps.push({ from: prev, to: r.ts, seconds: r.ts - prev });
+    prev = r.ts;
+  }
+  if (endTs - prev > 300) gaps.push({ from: prev, to: endTs, seconds: endTs - prev });
+  pollValidity.gapCount = gaps.length;
+  pollValidity.maxGapSec = gaps.reduce((max, g) => Math.max(max, g.seconds), 0);
+  pollValidity.gaps = gaps.slice(0, 10).map((g) => ({ from: new Date(g.from * 1000).toISOString(), to: new Date(g.to * 1000).toISOString(), seconds: g.seconds }));
+}
+const snapshotValidity = { checked: false, expected: 0, missingCount: 0, missing: [], error: null };
+if (validityGate) {
+  if (!boardLabel) {
+    snapshotValidity.error = 'missing --board-label';
+  } else {
+    snapshotValidity.checked = true;
+    for (const oneDay of days) {
+      const ds0 = dayStartOf(oneDay);
+      const boardPath = path.join(ROOT, `docs/forecast/board-${oneDay}-locked-${boardLabel}.md`);
+      if (!fs.existsSync(boardPath)) {
+        snapshotValidity.error = `missing board ${path.relative(ROOT, boardPath)}`;
+        break;
+      }
+      for (const line of fs.readFileSync(boardPath, 'utf8').split('\n')) {
+        const m = /^\|\s*(\d\d:\d\d)\s*\|\s*([^|]+?)\s*\|\s*([A-Z]{3})-([A-Z]{3})\s*\|/.exec(line);
+        if (!m) continue;
+        const sched = m[1];
+        const flt = m[2].trim();
+        const orig = m[3];
+        const dest = m[4];
+        const schedTs = ds0 + toMin(sched) * 60;
+        if (!(schedTs > startTs) || schedTs > endTs) continue;
+        for (const h of [120, 60]) {
+          if (schedTs - h * 60 < startTs) continue;
+          snapshotValidity.expected += 1;
+          const key = `${h}|${flt}|${orig}|${dest}|${sched}`;
+          if (!snapshotKeys.has(key)) snapshotValidity.missing.push({ day: oneDay, horizon: h, sched, flt, route: `${orig}-${dest}` });
+        }
+      }
+    }
+    snapshotValidity.missingCount = snapshotValidity.missing.length;
+    snapshotValidity.missing = snapshotValidity.missing.slice(0, 10);
+  }
+}
+const validityReasons = [];
+if (validityGate) {
+  if (pollValidity.count === 0) validityReasons.push('no poller observations in window');
+  if (pollValidity.gapCount > 0) validityReasons.push(`${pollValidity.gapCount} poller gap(s) >300s (max ${pollValidity.maxGapSec}s)`);
+  if (earlySnapshots.length > 0) validityReasons.push(`${earlySnapshots.length} snapshot row(s) captured before T`);
+  if (snapshotValidity.error) validityReasons.push(snapshotValidity.error);
+  if (snapshotValidity.missingCount > 0) validityReasons.push(`${snapshotValidity.missingCount} expected snapshot horizon row(s) missing`);
+}
+const valid = !validityGate || validityReasons.length === 0;
+const validity = { gate: validityGate, valid, reasons: validityReasons, poll: pollValidity, snapshots: snapshotValidity, earlySnapshots: earlySnapshots.slice(0, 10) };
 const byKey = new Map();
 for (const a of actuals) { const k = `${a.flt}|${a.orig}|${a.dest}`; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(a.ts); }
 const candidates = [];
@@ -96,6 +161,31 @@ function group(fn) { const m = new Map(); for (const r of scored) { const k = fn
 const overall = summarize('all', scored);
 const kan = summarize('KAN either end', scored.filter((r) => r.orig === 'KAN' || r.dest === 'KAN'));
 const outPath = opt('out', path.join(ROOT, `docs/forecast/goal-window-${day}.md`));
+if (!valid) {
+  const invalidMd = [
+    `# INVALID goal-window score — ${day} (WAT)`,
+    '',
+    `Window: (${startIso}, +24h], scheduled departures only. Horizon: ${horizonArg}.`,
+    `Snapshot rows in window: ${rows.length}; scored with observed actual: ${scored.length}.`,
+    '',
+    '**Validity gate FAILED — no criteria evaluation emitted.**',
+    '',
+    ...validityReasons.map((r) => `- ${r}`),
+    '',
+    `Poller observations: ${pollValidity.count}; poller gaps >300s: ${pollValidity.gapCount} (max ${pollValidity.maxGapSec}s).`,
+    `Expected snapshot horizon rows: ${snapshotValidity.expected}; missing: ${snapshotValidity.missingCount}.`,
+    '',
+    'Poller gaps:',
+    ...pollValidity.gaps.map((g) => `- ${g.from} -> ${g.to} (${g.seconds}s)`),
+    '',
+    'Missing snapshot rows (sample):',
+    ...snapshotValidity.missing.map((m) => `- ${m.day} T-${m.horizon} ${m.sched} ${m.flt} ${m.route}`),
+    '',
+  ].join('\n');
+  fs.writeFileSync(outPath, invalidMd);
+  console.log(JSON.stringify({ day, startIso, endIso: new Date(endTs * 1000).toISOString(), horizonArg, includeLock, lockLabel: includeLock ? lockLabel : null, rows: rows.length, scored: scored.length, valid, validity, out: path.relative(ROOT, outPath) }, null, 2));
+  process.exit(0);
+}
 const md = [`# Goal-window score — ${day} (WAT)`, '', `Window: (${startIso}, +24h], scheduled departures only. Horizon: ${horizonArg}.`, `Snapshot rows in window: ${rows.length}; scored with observed actual: ${scored.length}.`, '', '| Subset | n | MAE | Median abs err | Bias | Coverage | Mean width | safeBy-late |', '|---|---:|---:|---:|---:|---:|---:|---:|', `| ${overall.name} | ${overall.n} | ${overall.mae ?? 'n/a'} | ${overall.medianAbs ?? 'n/a'} | ${overall.bias ?? 'n/a'} | ${overall.coveragePct ?? 'n/a'}% | ${overall.meanWidth ?? 'n/a'} | ${overall.safeByLatePct ?? 'n/a'}% (${overall.late ?? 0}) |`, `| ${kan.name} | ${kan.n} | ${kan.mae ?? 'n/a'} | ${kan.medianAbs ?? 'n/a'} | ${kan.bias ?? 'n/a'} | ${kan.coveragePct ?? 'n/a'}% | ${kan.meanWidth ?? 'n/a'} | ${kan.safeByLatePct ?? 'n/a'}% (${kan.late ?? 0}) |`, '', 'Primary verdict horizon: T-60 (criteria evaluated per horizon; T-120 secondary, preflight supplementary for the first 2h). The mixed overall row above blends horizons and is not the verdict.', '', '## By horizon', '', '| Horizon | n | MAE | Bias | Coverage | Mean width | safeBy-late |', '|---|---:|---:|---:|---:|---:|---:|', ...group((r) => r.horizon).map((s) => `| ${s.name === '0' ? 'preflight' : s.name} | ${s.n} | ${s.mae} | ${s.bias} | ${s.coveragePct}% | ${s.meanWidth} | ${s.safeByLatePct}% (${s.late}) |`), '', '## By origin', '', '| Origin | n | MAE | Bias | Coverage | safeBy-late |', '|---|---:|---:|---:|---:|---:|', ...group((r) => r.orig).map((s) => `| ${s.name} | ${s.n} | ${s.mae} | ${s.bias} | ${s.coveragePct}% | ${s.safeByLatePct}% |`), ''].join('\n');
 fs.writeFileSync(outPath, md);
-console.log(JSON.stringify({ day, startIso, endIso: new Date(endTs * 1000).toISOString(), horizonArg, includeLock, lockLabel: includeLock ? lockLabel : null, rows: rows.length, scored: scored.length, overall, kan, byHorizon: group((r) => r.horizon), byOrigin: group((r) => r.orig), out: path.relative(ROOT, outPath) }, null, 2));
+console.log(JSON.stringify({ day, startIso, endIso: new Date(endTs * 1000).toISOString(), horizonArg, includeLock, lockLabel: includeLock ? lockLabel : null, rows: rows.length, scored: scored.length, valid, validity, overall, kan, byHorizon: group((r) => r.horizon), byOrigin: group((r) => r.orig), out: path.relative(ROOT, outPath) }, null, 2));
