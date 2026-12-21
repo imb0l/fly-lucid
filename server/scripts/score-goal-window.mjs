@@ -71,13 +71,16 @@ const require = createRequire(import.meta.url);
 const Database = require('better-sqlite3');
 const db = new Database(path.join(ROOT, 'server/data/fly.db'), { readonly: true });
 const actuals = db.prepare("SELECT flt, airport AS orig, dest, ts FROM events WHERE kind='DEP' AND flt IS NOT NULL AND dest IS NOT NULL AND ts BETWEEN :lo AND :hi ORDER BY ts ASC").all({ lo: Math.min(...days.map(dayStartOf)) - 86400, hi: Math.max(...days.map(dayStartOf)) + 2 * 86400 });
-const pollRows = validityGate ? db.prepare("SELECT ts FROM poll_log WHERE ts BETWEEN :lo AND :hi ORDER BY ts ASC").all({ lo: startTs, hi: endTs }) : [];
+const pollRows = validityGate ? db.prepare("SELECT ts, ok FROM poll_log WHERE ts BETWEEN :lo AND :hi ORDER BY ts ASC").all({ lo: startTs, hi: endTs }) : [];
 db.close();
-const pollValidity = { count: pollRows.length, gapCount: 0, maxGapSec: 0, gaps: [] };
+const pollValidity = { count: pollRows.length, successCount: 0, failedCount: 0, gapCount: 0, maxGapSec: 0, gaps: [] };
 if (validityGate) {
+  const successful = pollRows.filter((r) => r.ok === 1);
+  pollValidity.successCount = successful.length;
+  pollValidity.failedCount = pollRows.length - successful.length;
   const gaps = [];
   let prev = startTs;
-  for (const r of pollRows) {
+  for (const r of successful) {
     if (r.ts - prev > 300) gaps.push({ from: prev, to: r.ts, seconds: r.ts - prev });
     prev = r.ts;
   }
@@ -122,8 +125,8 @@ if (validityGate) {
 }
 const validityReasons = [];
 if (validityGate) {
-  if (pollValidity.count === 0) validityReasons.push('no poller observations in window');
-  if (pollValidity.gapCount > 0) validityReasons.push(`${pollValidity.gapCount} poller gap(s) >300s (max ${pollValidity.maxGapSec}s)`);
+  if (pollValidity.successCount === 0) validityReasons.push('no successful poller observations in window');
+  if (pollValidity.gapCount > 0) validityReasons.push(`${pollValidity.gapCount} poller gap(s) >300s between successful polls (max ${pollValidity.maxGapSec}s)`);
   if (earlySnapshots.length > 0) validityReasons.push(`${earlySnapshots.length} snapshot row(s) captured before T`);
   if (snapshotValidity.error) validityReasons.push(snapshotValidity.error);
   if (snapshotValidity.missingCount > 0) validityReasons.push(`${snapshotValidity.missingCount} expected snapshot horizon row(s) missing`);
@@ -172,7 +175,7 @@ if (!valid) {
     '',
     ...validityReasons.map((r) => `- ${r}`),
     '',
-    `Poller observations: ${pollValidity.count}; poller gaps >300s: ${pollValidity.gapCount} (max ${pollValidity.maxGapSec}s).`,
+    `Poller observations: ${pollValidity.count}; successful: ${pollValidity.successCount}; failed: ${pollValidity.failedCount}; gaps >300s between successful polls: ${pollValidity.gapCount} (max ${pollValidity.maxGapSec}s).`,
     `Expected snapshot horizon rows: ${snapshotValidity.expected}; missing: ${snapshotValidity.missingCount}.`,
     '',
     'Poller gaps:',

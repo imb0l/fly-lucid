@@ -120,6 +120,35 @@ describe('score-goal-window preflight lock handling', () => {
     }
   });
 
+  it('marks a window INVALID when dense failed polls replace successful coverage', () => {
+    const root = makeRoot();
+    try {
+      for (const d of ['2026-12-18', '2026-12-19']) {
+        fs.writeFileSync(path.join(root, `docs/forecast/board-${d}-locked-v9.md`), '# test board\n');
+      }
+      const startTs = Math.floor(new Date('2026-12-18T14:50:00Z').getTime() / 1000);
+      const db = openDb(path.join(root, 'server/data/fly.db'));
+      const ins = db.prepare('INSERT INTO poll_log (ts, ok, aircraft) VALUES (?, ?, 10)');
+      db.transaction(() => {
+        ins.run(startTs + 10, 1);
+        for (let t = startTs + 60; t <= startTs + 86400; t += 60) ins.run(t, 0);
+      })();
+      db.close();
+      const out = path.join(root, 'out.md');
+      const res = runScorer(root, ['--board-label', 'v9', '--out', out]);
+      expect(res.status).toBe(0);
+      const parsed = JSON.parse(res.stdout);
+      expect(parsed.valid).toBe(false);
+      expect(parsed.validity.poll.failedCount).toBeGreaterThan(1000);
+      expect(parsed.validity.reasons.join(' ')).toContain('poller gap');
+      expect(fs.readFileSync(out, 'utf8')).toContain('INVALID');
+      expect(fs.readFileSync(out, 'utf8')).toContain('failed:');
+      expect(fs.readFileSync(out, 'utf8')).not.toContain('MAE');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('emits criteria metrics only when poll and snapshot coverage are complete', () => {
     const root = makeRoot();
     try {
